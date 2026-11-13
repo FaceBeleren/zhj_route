@@ -1074,7 +1074,8 @@
     </template>
 
     <template v-else-if="currentView === 'position-assignment'">
-      <section class="multi-shell split-route-shell">
+      <ManualTripPlanning v-if="manualTripPlanning" :context="manualTripPlanning" @close="manualTripPlanning = null" />
+      <section v-else class="multi-shell split-route-shell">
         <aside class="panel company-panel">
           <div class="panel-head">
             <div><h2>路线来源</h2><span class="muted">选择待拆分路线的来源</span></div>
@@ -1337,7 +1338,9 @@
               <p v-if="singleTripSelected?.disabled">第{{ singleTripDay }}天已停排，无收运路线。</p>
               <p v-if="singleTripSelected?.error" style="color:red">第{{ singleTripDay }}天道路计算失败：{{ singleTripSelected.error }}</p>
               <template v-else-if="singleTripSelected?.route && !singleTripSelected.disabled">
-                <button type="button" class="secondary" @click="captureFlowComparisonTemplate(`全点单趟 · ${singleTripDay === 0 ? '完整模板' : `第${singleTripDay}天`}`, [singleTripSelected.route], singleTripOverviewLayers, null, singleTripMileage)" :disabled="flowComparisonCaptureLoading">{{ flowComparisonCaptureLoading ? '正在读取规划道路…' : '以当前日期顺序对照一天流水' }}</button><p v-if="flowComparisonCaptureError" class="warning">{{ flowComparisonCaptureError }}</p>
+                <button type="button" class="secondary" @click="captureFlowComparisonTemplate(`全点单趟 · ${singleTripDay === 0 ? '完整模板' : `第${singleTripDay}天`}`, [singleTripSelected.route], singleTripOverviewLayers, null, singleTripMileage)" :disabled="flowComparisonCaptureLoading">{{ flowComparisonCaptureLoading ? '正在读取规划道路…' : '以当前日期顺序对照一天流水' }}</button>
+                <button type="button" class="secondary" :disabled="!singleTripSelected.route.pointCount || flowComparisonCaptureLoading" @click="openManualTripPlanning">手动调整并分趟</button>
+                <p v-if="flowComparisonCaptureError" class="warning">{{ flowComparisonCaptureError }}</p>
                 <p>{{ singleTripDay === 0 ? '完整模板点位' : '当天收运点' }} {{ singleTripSelected.route.pointCount }} 个<template v-if="singleTripIncludeDetours">；中途卸料 {{ singleTripSelected.detours.breaks.length }} 次；目标装载量 {{ singleTripSelected.detours.thresholdKg.toFixed(1) }} kg</template>。</p>
                 <div class="flow-actual-distance-grid"><PlannedMileageCard :mileage="singleTripMileage" /></div>
                 <p>耗时：基础 {{ formatDuration(singleTripDisplay.baseDurationMinutes) }} + 中途卸料增量 {{ formatDuration(singleTripDisplay.detourDurationMinutes) }} + 最终返场 {{ formatDuration(singleTripDisplay.returnDurationMinutes) }} = {{ formatDuration(singleTripDisplay.totalDurationMinutes) }}。紫色为已开启的新增道路。</p>
@@ -2520,7 +2523,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import RouteMapPanel from './components/RouteMapPanel.vue'
 import ManualRouteTest from './components/ManualRouteTest.vue'
 import { planningWindowCount, smallWindowDisabledReason } from './smallWindowPlanning.js'
@@ -2532,6 +2535,7 @@ import { balanceAssignmentPhases } from './assignmentPhases.js'
 import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTemplate.js'
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
+import ManualTripPlanning from './components/ManualTripPlanning.vue'
 import { singleTripTimeline, repairSingleTripPlan, buildSingleTripScenario } from './singleTripTimeWindow.js'
 import { buildSingleTripExport } from './singleTripExport.js'
 import { buildRouteOverviewLayers, hasCompleteRoadGeometry, routeOverviewPoints } from './routeOverview.js'
@@ -3428,6 +3432,7 @@ const records = ref([])
 const planPoints = ref([])
 const splitPlanPoints = ref([])
 const assignmentVersions = ref([])
+const manualTripPlanning = shallowRef(null)
 const fixedMaster = ref(null)
 const planningView = ref('ASSIGNMENT')
 const fixedMasterRouteNo = ref(null)
@@ -3804,6 +3809,27 @@ function singleTripOptimisticViolation(point, arrivalMinutes) {
   return arrivalViolatesTimeWindow(point, arrivalMinutes)
     || arrivalViolatesTimeWindow(point, arrivalMinutes + Number(point.operationDurationMinutes || 0))
 }
+function openManualTripPlanning() {
+  const scenario = singleTripSelected.value
+  if (!scenario?.route?.pointCount || !singleTripLegs.value.length) return
+  const legs = deepClone(singleTripLegs.value)
+  const options = deepClone(optimizeOptions)
+  const points = scenario.route.points
+  manualTripPlanning.value = {
+    label: singleTripDay.value === 0 ? '全点单趟 · 完整模板' : `全点单趟 · 第${singleTripDay.value}天`,
+    legs,
+    start: deepClone(points[0]),
+    terminal: deepClone(points.at(-1)),
+    returnLeg: legs.find(leg => leg.returnOnly),
+    capacityKg: Number(options.ratedCapacityKg),
+    targetKg: scenario.detours.thresholdKg,
+    startMinutes: parseClockMinutes(options.plannedStartTime),
+    unloadMinutes: scenario.detours.unloadMinutes,
+    isViolation: arrivalViolatesTimeWindow,
+    resolveRoad: (points, signal) => resolveManualTestRoad(points, options, signal)
+  }
+}
+
 function openSingleTripManualTest() {
   if (!singleTripFresh.value || singleTripRunning.value || singleTripRepairRunning.value) return
   const owner = singleTripPlan.value
@@ -4336,6 +4362,7 @@ let assignmentPreviousOptimization = null
 let assignmentPreviousRouteNo = null
 let assignmentPreviousDisplayModes = {}
 watch(currentView, (view, previousView) => {
+  if (view !== 'position-assignment') manualTripPlanning.value = null
   if (view !== 'flow-analysis' && flowCompareMode.value) leaveFlowExecutionCompare(view)
   if (view === 'position-assignment') {
     assignmentPreviousOptimization = multiOptimization.value
