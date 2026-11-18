@@ -331,7 +331,8 @@
     </template>
 
     <template v-else-if="currentView === 'saved'">
-      <section class="saved-plan-shell">
+      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" />
+      <section v-else class="saved-plan-shell">
         <aside class="panel saved-plan-list-panel">
           <div class="panel-head">
             <div>
@@ -475,6 +476,7 @@
                 <span class="muted">{{ sourceTypeLabel(selectedSavedGroup.sourceType) }} · {{ selectedSavedGroup.unitName || '未关联公司' }} · {{ formatDate(selectedSavedGroup.createTime) }}</span>
               </div>
               <div class="panel-actions">
+                <button v-if="selectedSavedGroup.planningStrategy === 'ASSIGNED_TRIPS'" type="button" class="secondary" :disabled="loading" @click="openSavedAssignedTripPlanning">调整趟序</button>
                 <button class="secondary" @click="deleteSavedGroup(selectedSavedGroup)" :disabled="loading">删除方案</button>
               </div>
             </div>
@@ -1074,7 +1076,8 @@
     </template>
 
     <template v-else-if="currentView === 'position-assignment'">
-      <ManualTripPlanning v-if="manualTripPlanning" :context="manualTripPlanning" @close="manualTripPlanning = null" />
+      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" />
+      <ManualTripPlanning v-else-if="manualTripPlanning" :context="manualTripPlanning" @close="manualTripPlanning = null" />
       <section v-else class="multi-shell split-route-shell">
         <aside class="panel company-panel">
           <div class="panel-head">
@@ -1146,7 +1149,7 @@
             <div class="panel-head">
               <div>
                 <h2>岗位分配</h2>
-                <span class="muted">选择岗位点位、排班和车辆参数，再比较三种平行的路线规划策略</span>
+                <span class="muted">选择岗位点位、排班和车辆参数，再选择路线规划策略</span>
               </div>
             </div>
             <div class="optimizer-controls">
@@ -1233,7 +1236,7 @@
           </section>
 
           <section v-if="selectedSplitRoute" class="panel assignment-strategy-panel">
-            <div class="panel-head compact"><div><h2>选择规划策略</h2><span class="muted">三种方案独立计算、结果分别保留；切换查看不会重新生成。</span></div></div>
+            <div class="panel-head compact"><div><h2>选择规划策略</h2><span class="muted">各方案独立计算，切换查看时保留已生成的结果。</span></div></div>
             <div class="assignment-strategy-grid">
               <article class="assignment-strategy-card" :class="{ active: planningView === 'ASSIGNMENT' }">
                 <h3>按排班逐套规划</h3>
@@ -1255,6 +1258,13 @@
                 <small>全点固定顺序 · 每日跳点 · 卸料位置按日变化</small>
                 <strong class="assignment-strategy-status">{{ singleTripRunning ? '计算中' : singleTripFresh ? '已生成' : singleTripPlan ? '配置已变化，需重算' : '尚未生成' }}</strong>
                 <div class="assignment-strategy-actions"><button type="button" class="secondary" :aria-pressed="planningView === 'SINGLE'" @click="planningView = 'SINGLE'">查看结果</button><button type="button" :disabled="singleTripRunning || singleTripRepairRunning || fixedMasterRunning || assignmentBatchRunning || assignmentTripReorderRunning || !splitPlanPoints.length" @click="planningView = 'SINGLE'; generateSingleTripPlan()">{{ singleTripRunning ? '正在生成…' : '生成全点单趟' }}</button></div>
+              </article>
+              <article class="assignment-strategy-card">
+                <h3>指定趟次后填充</h3>
+                <p>先指定每趟的场站、点位和途经坐标，再把待分配点逐个插入。</p>
+                <div class="assignment-strategy-actions">
+                  <button type="button" :disabled="loading || !splitPlanPoints.length" @click="openAssignedTripPlanning">配置趟次</button>
+                </div>
               </article>
             </div>
           </section>
@@ -2536,6 +2546,7 @@ import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTe
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
+import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
 import { singleTripTimeline, repairSingleTripPlan, buildSingleTripScenario } from './singleTripTimeWindow.js'
 import { buildSingleTripExport } from './singleTripExport.js'
 import { buildRouteOverviewLayers, hasCompleteRoadGeometry, routeOverviewPoints } from './routeOverview.js'
@@ -3433,6 +3444,7 @@ const planPoints = ref([])
 const splitPlanPoints = ref([])
 const assignmentVersions = ref([])
 const manualTripPlanning = shallowRef(null)
+const assignedTripPlanning = shallowRef(null)
 const fixedMaster = ref(null)
 const planningView = ref('ASSIGNMENT')
 const fixedMasterRouteNo = ref(null)
@@ -3809,6 +3821,93 @@ function singleTripOptimisticViolation(point, arrivalMinutes) {
   return arrivalViolatesTimeWindow(point, arrivalMinutes)
     || arrivalViolatesTimeWindow(point, arrivalMinutes + Number(point.operationDurationMinutes || 0))
 }
+function assignedTripResolver(options) {
+  return (trips, insertPoint, signal) => api('/api/optimize/fill-assigned-trips', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...options, trips, insertPoint })
+  })
+}
+
+function openAssignedTripPlanning() {
+  const route = selectedSplitRoute.value
+  if (!route || !splitPlanPoints.value.length) return
+  const options = deepClone(optimizeOptions)
+  const anchors = [
+    ...anchorOptionsByMode('parking'),
+    ...anchorOptionsByMode('terminalAny').map(anchor => ({ ...anchor, unload: true })),
+    ...anchorOptionsByMode('facility')
+  ].filter(validTripAnchor)
+  const defaultAnchor = (prefix, fallback, unload) => {
+    const anchor = {
+      facilityId: options[prefix + 'FacilityId'] || (prefix === 'start' ? -1 : -2),
+      facilityName: options[prefix + 'FacilityName'] || fallback?.facilityName || (unload ? '已配置终点' : '已配置起点'),
+      longitude: options[prefix + 'Longitude'],
+      latitude: options[prefix + 'Latitude']
+    }
+    if (!validTripAnchor(anchor)) return fallback?.key || ''
+    const existing = anchors.find(item => String(item.facilityId) === String(anchor.facilityId)
+      && Number(item.longitude) === Number(anchor.longitude) && Number(item.latitude) === Number(anchor.latitude))
+    if (existing) return existing.key
+    const key = 'configured:' + prefix
+    anchors.unshift({ ...anchor, key, label: anchor.facilityName, unload })
+    return key
+  }
+  const parking = anchors.filter(anchor => anchor.key.startsWith('parking:'))
+  const selectedParking = parking.find(anchor => String(anchor.facilityId) === String(options.startFacilityId))
+  const defaultStartKey = selectedParking?.key || parking[0]?.key || defaultAnchor('start', null, false)
+  const preferredEnd = selectedEndCandidateAnchors()[0]
+  const defaultEndKey = defaultAnchor('end', anchors.find(anchor => anchor.key === preferredEnd?.key)
+    || anchors.find(anchor => anchor.unload), true)
+  assignedTripPlanning.value = {
+    unitId: selectedSplitCompany.value?.id,
+    unitName: selectedSplitCompany.value?.depName,
+    originRouteId: route.id,
+    originRouteName: route.routeName,
+    options, anchors, defaultStartKey, defaultEndKey,
+    vehicle: normalizedAssignmentVehicles()[0],
+    points: splitPlanPoints.value.map(point => ({ ...deepClone(point), frequencyLabel: assignmentFrequencyLabel(point) })),
+    capacityKg: Number(options.ratedCapacityKg),
+    startMinutes: parseClockMinutes(options.plannedStartTime),
+    isViolation: arrivalViolatesTimeWindow,
+    resolve: assignedTripResolver(options)
+  }
+}
+
+function validTripAnchor(anchor) {
+  return anchor.longitude != null && anchor.longitude !== '' && Number.isFinite(Number(anchor.longitude))
+    && anchor.latitude != null && anchor.latitude !== '' && Number.isFinite(Number(anchor.latitude))
+}
+
+function openSavedAssignedTripPlanning() {
+  const plan = selectedSavedGroup.value
+  if (plan?.planningStrategy !== 'ASSIGNED_TRIPS' || !plan.routes?.length) return
+  const options = deepClone(plan.request?.optimizeOptions)
+  assignedTripPlanning.value = {
+    unitId: plan.unitId,
+    unitName: plan.unitName,
+    originRouteId: plan.originRouteId,
+    originRouteName: plan.originRouteName,
+    savedPlan: { id: plan.id, rootGroupId: plan.rootGroupId, groupName: plan.groupName, versionNo: plan.versionNo },
+    initialRoutes: plan.routes.map(route => ({
+      id: route.id,
+      acceptsInsertions: route.routeJson?.acceptsInsertions !== false,
+      points: route.points.map(point => ({ ...point.pointJson, ...point })),
+      segments: route.segments
+    })),
+    points: plan.request?.pendingPoints || [],
+    vehicle: plan.routes[0],
+    options,
+    capacityKg: Number(options.ratedCapacityKg),
+    startMinutes: parseClockMinutes(options.plannedStartTime),
+    isViolation: arrivalViolatesTimeWindow,
+    resolve: assignedTripResolver(options)
+  }
+}
+
+function saveAssignedTripPlan(payload) {
+  openSaveDialog('保存指定趟次方案', payload)
+}
+
 function openManualTripPlanning() {
   const scenario = singleTripSelected.value
   if (!scenario?.route?.pointCount || !singleTripLegs.value.length) return
@@ -4363,6 +4462,7 @@ let assignmentPreviousRouteNo = null
 let assignmentPreviousDisplayModes = {}
 watch(currentView, (view, previousView) => {
   if (view !== 'position-assignment') manualTripPlanning.value = null
+  assignedTripPlanning.value = null
   if (view !== 'flow-analysis' && flowCompareMode.value) leaveFlowExecutionCompare(view)
   if (view === 'position-assignment') {
     assignmentPreviousOptimization = multiOptimization.value
@@ -7463,6 +7563,7 @@ async function confirmSavePlan() {
       body: JSON.stringify(payload)
     })
     closeSaveDialog()
+    if (payload.planningStrategy === 'ASSIGNED_TRIPS') assignedTripPlanning.value = null
     await loadSavedGroups()
     currentView.value = 'saved'
     if (payload.mode === 'route') {
@@ -8660,6 +8761,7 @@ function formatLoadRate(value) {
 function planningStrategyLabel(strategy) {
   if (strategy === 'DIRECT_GROUP_ROAD_REFINE') return '直线分组 + 道路精排'
   if (strategy === 'ROAD_GLOBAL') return '全程实际距离'
+  if (strategy === 'ASSIGNED_TRIPS') return '指定趟次后填充'
   return '直线快速分组'
 }
 

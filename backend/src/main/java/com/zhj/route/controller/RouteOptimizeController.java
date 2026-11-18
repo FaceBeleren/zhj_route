@@ -92,6 +92,11 @@ public class RouteOptimizeController {
         return routeOptimizeService.exactRouteOrder(request);
     }
 
+    @PostMapping("/fill-assigned-trips")
+    public Map<String, Object> fillAssignedTrips(@RequestBody Map<String, Object> request) {
+        return routeOptimizeService.fillAssignedTrips(request);
+    }
+
     @PostMapping("/selected-points-once")
     public Map<String,Object> adjustSelectedOnce(@RequestBody Map<String,Object> request) { return routeOptimizeService.adjustSelectedOnce(request); }
 

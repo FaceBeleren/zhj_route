@@ -354,7 +354,7 @@ public class RoutePlanService {
                 textOrNull(route.get("vehicleName")),
                 textOrNull(route.get("vehicleType")),
                 toInteger(route.get("tripNo")),
-                Math.max(0, points.size() - 2),
+                Math.max(0, points.size() - 2 - (int) points.stream().filter(point -> "VIA".equals(point.get("role"))).count()),
                 decimal(distance),
                 decimal(roadDistance),
                 decimal(travelDuration),

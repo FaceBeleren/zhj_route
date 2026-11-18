@@ -649,6 +649,131 @@ public class RouteOptimizeService {
         }
         Map<String,Object> response=new LinkedHashMap<>();response.put("routes",output);response.put("originalRoads",beforeRoads);response.put("adjustedRoads",afterRoads);return response;
     }
+    /**
+     * Optimize the assigned points of each trip, or insert one remaining point into
+     * the cheapest eligible gap. The caller owns the draft and its undo history.
+     */
+    public Map<String, Object> fillAssignedTrips(Map<String, Object> request) {
+        List<Map<String, Object>> inputs = maps(request.get("trips"));
+        if (inputs.isEmpty()) throw new IllegalArgumentException("请先添加趟次");
+        List<Map<String, Object>> pendingRows = maps(Collections.singletonList(request.get("insertPoint")));
+        Map<String, Object> pending = pendingRows.isEmpty() ? Collections.emptyMap() : pendingRows.get(0);
+        List<List<Map<String, Object>>> originalRows = new ArrayList<>();
+        List<List<RoutePoint>> trips = new ArrayList<>();
+        List<RoutePoint> pool = new ArrayList<>();
+        for (Map<String, Object> input : inputs) {
+            List<Map<String, Object>> rows = maps(input.get("points"));
+            if (rows.size() < 2 || !"START".equals(rows.get(0).get("role")) || !"END".equals(rows.get(rows.size() - 1).get("role"))) {
+                throw new IllegalArgumentException("每趟必须选择起点和终点");
+            }
+            originalRows.add(rows);
+            List<RoutePoint> parsed = toRoutePoints(rows);
+            trips.add(parsed);
+            if (pending.isEmpty() || Boolean.TRUE.equals(input.get("acceptsInsertions"))) pool.addAll(parsed);
+        }
+        RoutePoint inserted = null;
+        if (!pending.isEmpty()) {
+            if (pool.isEmpty()) throw new IllegalArgumentException("请至少选一趟接收剩余点");
+            inserted = toRoutePoints(Collections.singletonList(pending)).get(0);
+            pool.add(inserted);
+        }
+        for (RoutePoint point : pool) {
+            if (!point.hasCoordinate() || !Double.isFinite(point.getLongitude()) || !Double.isFinite(point.getLatitude())
+                    || Math.abs(point.getLongitude()) > 180 || Math.abs(point.getLatitude()) > 90) {
+                throw new IllegalArgumentException("点位坐标缺失或无效：" + point.getFacilityName());
+            }
+        }
+        DistanceContext context = new DistanceContext(true, true);
+        context.preload(pool);
+        SpeedProfile speed = speedProfile(request);
+        List<Map<String, Object>> routes = new ArrayList<>();
+        Map<String, Object> response = new LinkedHashMap<>();
+        if (inserted == null) {
+            for (int i = 0; i < trips.size(); i++) {
+                List<RoutePoint> backbone = new ArrayList<>();
+                List<RoutePoint> unplaced = new ArrayList<>();
+                List<RoutePoint> points = trips.get(i);
+                Map<RoutePoint, Map<String, Object>> metadata = assignedTripMetadata(points, originalRows.get(i));
+                for (RoutePoint point : points) {
+                    ("MIDDLE".equals(metadata.get(point).get("role")) ? unplaced : backbone).add(point);
+                }
+                while (!unplaced.isEmpty()) {
+                    double bestIncrease = Double.POSITIVE_INFINITY;
+                    int bestPoint = 0, bestSlot = 1;
+                    for (int p = 0; p < unplaced.size(); p++) {
+                        for (int slot = 1; slot < backbone.size(); slot++) {
+                            double increase = assignedTripIncrease(context, backbone, slot, unplaced.get(p));
+                            if (increase < bestIncrease) {
+                                bestIncrease = increase;
+                                bestPoint = p;
+                                bestSlot = slot;
+                            }
+                        }
+                    }
+                    backbone.add(bestSlot, unplaced.remove(bestPoint));
+                }
+                routes.add(assignedTripResult(backbone, metadata, request, speed, context));
+            }
+        } else {
+            double bestIncrease = Double.POSITIVE_INFINITY;
+            int bestTrip = -1, bestSlot = 1;
+            for (int i = 0; i < trips.size(); i++) {
+                if (!Boolean.TRUE.equals(inputs.get(i).get("acceptsInsertions"))) continue;
+                List<RoutePoint> points = trips.get(i);
+                for (int slot = 1; slot < points.size(); slot++) {
+                    double increase = assignedTripIncrease(context, points, slot, inserted);
+                    if (increase < bestIncrease) {
+                        bestIncrease = increase;
+                        bestTrip = i;
+                        bestSlot = slot;
+                    }
+                }
+            }
+            List<RoutePoint> points = trips.get(bestTrip);
+            Map<RoutePoint, Map<String, Object>> metadata = assignedTripMetadata(points, originalRows.get(bestTrip));
+            metadata.put(inserted, pending);
+            points.add(bestSlot, inserted);
+            routes.add(assignedTripResult(points, metadata, request, speed, context));
+            response.put("tripIndex", bestTrip);
+            response.put("increaseMeters", round(bestIncrease));
+        }
+        response.put("routes", routes);
+        return response;
+    }
+
+    private double assignedTripIncrease(DistanceContext context, List<RoutePoint> points, int slot, RoutePoint inserted) {
+        RoutePoint from = points.get(slot - 1);
+        RoutePoint to = points.get(slot);
+        return adjustmentDistance(context, from, inserted) + adjustmentDistance(context, inserted, to)
+                - adjustmentDistance(context, from, to);
+    }
+
+    private Map<RoutePoint, Map<String, Object>> assignedTripMetadata(List<RoutePoint> points, List<Map<String, Object>> rows) {
+        Map<RoutePoint, Map<String, Object>> metadata = new java.util.IdentityHashMap<>();
+        for (int i = 0; i < points.size(); i++) metadata.put(points.get(i), rows.get(i));
+        return metadata;
+    }
+
+    private Map<String, Object> assignedTripResult(List<RoutePoint> points, Map<RoutePoint, Map<String, Object>> metadata,
+                                                   Map<String, Object> request, SpeedProfile speed, DistanceContext context) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (RoutePoint point : points) {
+            Map<String, Object> row = new LinkedHashMap<>(metadata.get(point));
+            String role = String.valueOf(row.get("role"));
+            double operation = "END".equals(role) && Boolean.TRUE.equals(row.get("unload"))
+                    ? terminalUnloadDuration(request) : operationDuration(point, request, !"MIDDLE".equals(role));
+            row.put("order", rows.size() + 1);
+            row.put("orderNum", rows.size() + 1);
+            row.put("operationDurationMinutes", round(operation));
+            rows.add(row);
+        }
+        List<Map<String, Object>> segments = segmentViews(points, speed, context, true);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("points", rows);
+        result.put("segments", segments);
+        return result;
+    }
+
     private boolean fixedAdjustmentAnchor(Map<String,Object> point) { return "ANCHOR".equals(point.get("weightSource")) || "START".equals(point.get("role")) || "END".equals(point.get("role")); }
     private double adjustmentDistance(DistanceContext context,RoutePoint a,RoutePoint b) { return sameJointCoordinate(a,b)?0D:context.distance(a,b); }
 
