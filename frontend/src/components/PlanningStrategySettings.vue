@@ -9,20 +9,26 @@
       </select>
       <small>{{ descriptions[strategy] }}</small>
     </label>
-    <details class="planning-debug">
-      <summary>调试设置<span>{{ traceEnabled ? '日志已开启' : '日志已关闭' }}</span></summary>
-      <label class="planning-trace">
-        <input type="checkbox" :checked="traceEnabled" @change="$emit('update:traceEnabled', $event.target.checked)" />
-        记录插入过程
-      </label>
-      <small>将插入点、道路增程、载重及候选点写入数据库，供排查算法时查看。</small>
-    </details>
+    <label class="planning-choice">
+      <span>插入评价方式</span>
+      <select :value="evaluation || 'DISTANCE'" @change="$emit('update:evaluation', $event.target.value)">
+        <option value="DISTANCE">距离增量优先</option>
+        <option value="PER_KG">单位垃圾量增程优先</option>
+      </select>
+      <small>{{ evaluation === 'PER_KG' ? '比较新增米数 ÷ 预计公斤数，越小越优先。' : '比较新增距离，越小越优先。' }}</small>
+      <template v-if="evaluation === 'PER_KG'">
+        <span>缺失重量补值 kg</span>
+        <input type="number" min="0.01" step="any" :value="missingWeightKg" placeholder="留空取有效点重量中位数"
+          @input="$emit('update:missingWeightKg', $event.target.value === '' ? null : Number($event.target.value))" />
+        <small>零重量或缺失重量先按桶信息估重，再用补值参与评分和载重分趟；全部缺失且未填补值时按距离增量排序。</small>
+      </template>
+    </label>
   </div>
 </template>
 
 <script setup>
-defineProps({ strategy: String, traceEnabled: Boolean })
-defineEmits(['update:strategy', 'update:traceEnabled'])
+defineProps({ strategy: String, evaluation: String, missingWeightKg: Number })
+defineEmits(['update:strategy', 'update:evaluation', 'update:missingWeightKg'])
 
 const descriptions = {
   DIRECT_GROUP: '按直线距离选择点位、分趟和排序。',

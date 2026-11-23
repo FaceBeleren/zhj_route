@@ -1,5 +1,7 @@
 package com.zhj.route.service;
 
+import com.zhj.route.algorithm.InsertionEvaluation;
+
 import com.zhj.route.algorithm.FacilityTimeWindow;
 import com.zhj.route.algorithm.ExactRouteOptimizer;
 import com.zhj.route.algorithm.RouteOptimizationResult;
@@ -220,6 +222,10 @@ public class RouteOptimizeService {
             sourcePoints = toRoutePoints(normalizeInputAnchorIds(collectionRows, request));
         }
         sourcePoints = filterByRequestedFacilities(sourcePoints, request);
+        final boolean weightedInsertion = InsertionEvaluation.weighted(request)
+                && sourcePoints.stream().anyMatch(point -> !"ANCHOR".equals(point.getWeightSource())
+                    && point.getEstimatedWeightKg() != null && point.getEstimatedWeightKg() > 0);
+
         boolean explicitAnchors = hasAnchorCoordinate(request, "start") || hasAnchorCoordinate(request, "end");
         if (explicitAnchors) {
             sourcePoints = withoutInputAnchors(sourcePoints);
@@ -345,7 +351,7 @@ public class RouteOptimizeService {
                     task.route(routeNo, dispatchPlan.size(), trip.vehicleName, trip.tripNo, "ROUTE_REFINE",
                             "正在道路精排第 " + routeNo + " 趟路线", collectedPoints(route).size(), remaining.size());
                 }
-                route = refineRouteWithRoad(route, refineContext);
+                route = refineRouteWithRoad(route, refineContext, weightedInsertion);
                 if (workHoursDispatch && estimatedRouteDuration(route, request, refineContext) > timeBudgetMinutes) {
                     route = capacityRoute;
                 }
@@ -404,6 +410,11 @@ public class RouteOptimizeService {
         result.put("maxCapacityKg", round(maxCapacityKg));
         result.put("terminalUnloadMinutes", round(terminalUnloadDuration(request)));
         result.put("planningStrategy", planningStrategy);
+        result.put("insertionEvaluation", InsertionEvaluation.weighted(request) ? "PER_KG" : "DISTANCE");
+        result.put("weightedInsertionActive", weightedInsertion);
+        result.put("weightEstimateWarning", InsertionEvaluation.weighted(request) && !weightedInsertion
+                ? "全部收运点缺少有效重量，已按距离增量排序；请补录重量后重新生成。" : "");
+
         result.put("distanceMode", useRoadPath ? "ROAD" : "DIRECT");
         result.put("refineMode", refineWithRoad ? "ROAD" : "NONE");
         result.put("displayMode", displayRoadPath ? "ROAD" : "DIRECT");
@@ -897,6 +908,7 @@ public class RouteOptimizeService {
             }
             normalized.add(row);
         }
+        InsertionEvaluation.fillWeights(normalized, request);
         return normalized;
     }
 
@@ -1023,6 +1035,8 @@ public class RouteOptimizeService {
         List<RoutePoint> available = new ArrayList<RoutePoint>(remaining);
         double load = 0D;
 
+        final boolean weighted = InsertionEvaluation.weighted(request)
+                && remaining.stream().anyMatch(point -> point.getEstimatedWeightKg() != null && point.getEstimatedWeightKg() > 0);
         int iteration = 0;
         while (!available.isEmpty()) {
             InsertChoice best = null;
@@ -1046,8 +1060,12 @@ public class RouteOptimizeService {
                             continue;
                         }
                     }
-                    candidateEvaluations.add(RouteOptimizeTraceService.candidate(candidate.getFacilityId(), candidate.getFacilityName(), segment + 1, increase));
-                    if (best == null || increase < best.increase) {
+                    Map<String, Object> evaluation = RouteOptimizeTraceService.candidate(candidate.getFacilityId(), candidate.getFacilityName(), segment + 1, increase);
+                    evaluation.put("insertionScore", InsertionEvaluation.score(increase, candidate, weighted));
+                    evaluation.put("estimatedWeightKg", candidate.getEstimatedWeightKg());
+                    candidateEvaluations.add(evaluation);
+                    if (best == null || InsertionEvaluation.score(increase, candidate, weighted)
+                            < InsertionEvaluation.score(best.increase, best.point, weighted)) {
                         best = new InsertChoice(candidate, segment + 1, increase);
                     }
                 }
@@ -1062,12 +1080,13 @@ public class RouteOptimizeService {
             load += valueOrZero(best.point.getEstimatedWeightKg());
             iteration++;
             Collections.sort(candidateEvaluations, new Comparator<Map<String, Object>>() {
-                @Override public int compare(Map<String, Object> left, Map<String, Object> right) { return Double.compare(((Number) left.get("increaseMeters")).doubleValue(), ((Number) right.get("increaseMeters")).doubleValue()); }
+                @Override public int compare(Map<String, Object> left, Map<String, Object> right) { return Double.compare(((Number) left.get("insertionScore")).doubleValue(), ((Number) right.get("insertionScore")).doubleValue()); }
             });
             List<Map<String, Object>> topCandidates = candidateEvaluations.subList(0, Math.min(5, candidateEvaluations.size()));
             Map<String, Object> selected = new HashMap<String, Object>();
             selected.put("facilityId", best.point.getFacilityId()); selected.put("facilityName", best.point.getFacilityName()); selected.put("insertIndex", best.insertIndex);
             selected.put("previousFacilityId", previous.getFacilityId()); selected.put("previousFacilityName", previous.getFacilityName());
+            selected.put("decisionReason", weighted ? "MIN_METERS_PER_KG" : "MIN_INSERTION");
             selected.put("nextFacilityId", next.getFacilityId()); selected.put("nextFacilityName", next.getFacilityName()); selected.put("increaseDistanceMeters", best.increase);
             double traceTotalMinutes = estimatedRouteDuration(route, request, distanceCalculator);
             traceService.step(trace, routeNo, trip.vehicleId, trip.tripNo, iteration, pointViews(route, request), selected, topCandidates, available.size(), available.size() + 1, candidateEvaluations.size(), routeDistance(route, distanceCalculator), traceTotalMinutes, sumOperationDuration(collectedPoints(route), request) + terminalUnloadDuration(request), traceTotalMinutes, load, distanceCalculator.delegate.useRoadPath ? "OD_PRELOAD" : "DIRECT");
@@ -1095,13 +1114,13 @@ public class RouteOptimizeService {
         return total;
     }
 
-    private List<RoutePoint> refineRouteWithRoad(List<RoutePoint> route, DistanceContext refineContext) {
+    private List<RoutePoint> refineRouteWithRoad(List<RoutePoint> route, DistanceContext refineContext, boolean weighted) {
         if (route.size() < 4) {
             return route;
         }
         refineContext.preload(route);
         refineContext.ensureRoadPaths(route);
-        RouteOptimizationResult refined = singleRouteOptimizer.optimize(route, refineContext);
+        RouteOptimizationResult refined = singleRouteOptimizer.optimize(route, refineContext, weighted);
         return refined.getOptimizedPoints();
     }
 

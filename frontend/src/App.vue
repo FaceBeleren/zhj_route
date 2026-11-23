@@ -959,7 +959,12 @@
               <label>密集路段速度 km/h<input v-model.number="optimizeOptions.denseSpeedKmh" type="number" min="1" step="1" /></label>
               <label>普通路段速度 km/h<input v-model.number="optimizeOptions.normalSpeedKmh" type="number" min="1" step="1" /></label>
               <label>转场速度 km/h<input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" /></label>
-              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
+              <details class="optimizer-debug-settings">
+                <summary>调试设置 · {{ optimizeOptions.traceEnabled ? '已开启' : '已关闭' }}</summary>
+                <label><input v-model="optimizeOptions.traceEnabled" type="checkbox" />记录插入日志</label>
+                <small>记录插入点、增程、载重和候选点，供数据库排查。</small>
+              </details>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:evaluation="optimizeOptions.insertionEvaluation" v-model:missing-weight-kg="optimizeOptions.missingWeightKg" />
 
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
               <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
@@ -1171,7 +1176,12 @@
               <label>密集路段速度 km/h<input v-model.number="optimizeOptions.denseSpeedKmh" type="number" min="1" step="1" /></label>
               <label>普通路段速度 km/h<input v-model.number="optimizeOptions.normalSpeedKmh" type="number" min="1" step="1" /></label>
               <label>转场速度 km/h<input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" /></label>
-              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
+              <details class="optimizer-debug-settings">
+                <summary>调试设置 · {{ optimizeOptions.traceEnabled ? '已开启' : '已关闭' }}</summary>
+                <label><input v-model="optimizeOptions.traceEnabled" type="checkbox" />记录插入日志</label>
+                <small>记录插入点、增程、载重和候选点，供数据库排查。</small>
+              </details>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:evaluation="optimizeOptions.insertionEvaluation" v-model:missing-weight-kg="optimizeOptions.missingWeightKg" />
 
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
               <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
@@ -1265,6 +1275,12 @@
             </div>
           </section>
 
+          <p v-if="optimizeOptions.insertionEvaluation === 'PER_KG'" class="muted insertion-weight-notice">
+            单位垃圾量增程优先已选。补估点及补值
+            <span v-for="point in insertionEstimatedPoints" :key="point.facilityId"> · {{ point.facilityName || point.facilityId }} {{ Number(point.estimatedWeightKg).toFixed(1) }} kg</span>
+            <span v-if="!insertionEstimatedPoints.length"> · 暂无中位数补估点。</span>
+            <span v-if="insertionAllWeightsMissing" class="warning">全部收运点重量缺失，已按距离增量排序，请补录或填写补值后重新生成。</span>
+          </p>
           <section v-if="selectedSplitRoute && planningView === 'FIXED'" class="panel" style="padding:16px">
             <div class="panel-head"><h2>规划结果 · 全点多趟固定模板</h2><div class="panel-actions">
               <button :disabled="!!smallWindowReason" :title="smallWindowReason || '固定无时间窗点基础顺序，联合枚举时间窗点的插入位置及先后顺序'" @click="generateSmallWindowPlan">少量时间窗联合规划（{{ smallWindowCount }}点）</button>
@@ -1524,7 +1540,12 @@
                 转场速度 km/h
                 <input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" />
               </label>
-              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
+              <details class="optimizer-debug-settings">
+                <summary>调试设置 · {{ optimizeOptions.traceEnabled ? '已开启' : '已关闭' }}</summary>
+                <label><input v-model="optimizeOptions.traceEnabled" type="checkbox" />记录插入日志</label>
+                <small>记录插入点、增程、载重和候选点，供数据库排查。</small>
+              </details>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:evaluation="optimizeOptions.insertionEvaluation" v-model:missing-weight-kg="optimizeOptions.missingWeightKg" />
               <label>
                 起点类型
 
@@ -3431,6 +3452,18 @@ const records = ref([])
 const planPoints = ref([])
 const splitPlanPoints = ref([])
 const assignmentVersions = ref([])
+const insertionResultPoints = computed(() => {
+  if (planningView.value === 'SINGLE') return singleTripPlan.value?.complete?.route?.points || []
+  const result = planningView.value === 'FIXED' ? fixedMaster.value?.template : multiOptimization.value
+  return (result?.routes || []).flatMap(route => route.points || [])
+})
+const insertionEstimatedPoints = computed(() => [...new Map(insertionResultPoints.value
+  .filter(point => point.weightSource === 'MISSING_WEIGHT_ESTIMATE')
+  .map(point => [String(point.facilityId), point])).values()])
+const insertionAllWeightsMissing = computed(() => {
+  const points = insertionResultPoints.value.filter(point => point.role === 'MIDDLE')
+  return points.length > 0 && points.every(point => !(Number(point.estimatedWeightKg) > 0))
+})
 const manualTripPlanning = shallowRef(null)
 const assignedTripPlanning = shallowRef(null)
 const fixedMaster = ref(null)
@@ -4481,6 +4514,8 @@ const optimizeOptions = reactive({
   transferSpeedKmh: 40,
   useRoadPath: false,
   multiRouteStrategy: 'DIRECT_GROUP',
+  insertionEvaluation: 'DISTANCE',
+  missingWeightKg: null,
   displayRoadPath: false,
   traceEnabled: false,
   startLongitude: null,

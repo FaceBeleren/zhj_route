@@ -16,6 +16,11 @@ public class SingleRouteOptimizer {
     }
 
     public RouteOptimizationResult optimize(List<RoutePoint> points, DistanceCalculator distanceCalculator) {
+        return optimize(points, distanceCalculator, false);
+    }
+
+    public RouteOptimizationResult optimize(List<RoutePoint> points, DistanceCalculator distanceCalculator, boolean weighted) {
+
         List<RoutePoint> original = new ArrayList<RoutePoint>(points);
         if (points.size() < 3) {
             double originalDistance = totalDistance(original, distanceCalculator);
@@ -36,7 +41,7 @@ public class SingleRouteOptimizer {
                     double increase = distanceCalculator.distance(previous, candidate)
                             + distanceCalculator.distance(candidate, next)
                             - distanceCalculator.distance(previous, next);
-                    if (best == null || increase < best.increase) {
+                    if (best == null || InsertionEvaluation.score(increase, candidate, weighted) < InsertionEvaluation.score(best.increase, best.point, weighted)) {
                         best = new InsertChoice(candidate, segment + 1, increase);
                     }
                 }
