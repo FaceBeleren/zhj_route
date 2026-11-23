@@ -959,10 +959,8 @@
               <label>密集路段速度 km/h<input v-model.number="optimizeOptions.denseSpeedKmh" type="number" min="1" step="1" /></label>
               <label>普通路段速度 km/h<input v-model.number="optimizeOptions.normalSpeedKmh" type="number" min="1" step="1" /></label>
               <label>转场速度 km/h<input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" /></label>
-              <div class="route-mode-card optimizer-mode-card strategy-mode-card">
-                <label class="strategy-select"><span>规划策略</span><select v-model="optimizeOptions.multiRouteStrategy"><option value="DIRECT_GROUP">直线快速分组</option><option value="DIRECT_GROUP_ROAD_REFINE">直线分组 + 道路精排</option><option value="ROAD_GLOBAL">全程实际距离</option></select></label>
-              </div>
-              <label class="trace-toggle"><span>调试日志</span><input v-model="optimizeOptions.traceEnabled" type="checkbox" /> <small>{{ optimizeOptions.traceEnabled ? '开启后记录插入过程' : '默认关闭' }}</small></label>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
+
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
               <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
               <label>终点类型<select v-model="endAnchorMode" @change="onAnchorModeChange('end')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option><option value="disposalAny">处置场任选</option><option value="terminalAny">处置场及中转站任选</option></select></label>
@@ -1173,10 +1171,8 @@
               <label>密集路段速度 km/h<input v-model.number="optimizeOptions.denseSpeedKmh" type="number" min="1" step="1" /></label>
               <label>普通路段速度 km/h<input v-model.number="optimizeOptions.normalSpeedKmh" type="number" min="1" step="1" /></label>
               <label>转场速度 km/h<input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" /></label>
-              <div class="route-mode-card optimizer-mode-card strategy-mode-card">
-                <label class="strategy-select"><span>规划策略</span><select v-model="optimizeOptions.multiRouteStrategy"><option value="DIRECT_GROUP">直线快速分组</option><option value="DIRECT_GROUP_ROAD_REFINE">直线分组 + 道路精排</option><option value="ROAD_GLOBAL">全程实际距离</option></select></label>
-              </div>
-              <label class="trace-toggle"><span>调试日志</span><input v-model="optimizeOptions.traceEnabled" type="checkbox" /> <small>{{ optimizeOptions.traceEnabled ? '开启后记录插入过程' : '默认关闭' }}</small></label>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
+
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
               <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
               <label>终点类型<select v-model="endAnchorMode" @change="onAnchorModeChange('end')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option><option value="disposalAny">处置场任选</option><option value="terminalAny">处置场及中转站任选</option></select></label>
@@ -1528,19 +1524,10 @@
                 转场速度 km/h
                 <input v-model.number="optimizeOptions.transferSpeedKmh" type="number" min="1" step="1" />
               </label>
-              <div class="route-mode-card optimizer-mode-card strategy-mode-card">
-                <label class="strategy-select">
-                  <span>规划策略</span>
-                  <select v-model="optimizeOptions.multiRouteStrategy">
-                    <option value="DIRECT_GROUP">直线快速分组</option>
-                    <option value="DIRECT_GROUP_ROAD_REFINE">直线分组 + 道路精排</option>
-                    <option value="ROAD_GLOBAL">全程实际距离</option>
-                  </select>
-                </label>
-              </div>
+              <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:trace-enabled="optimizeOptions.traceEnabled" />
               <label>
                 起点类型
-              <label class="trace-toggle"><span>调试日志</span><input v-model="optimizeOptions.traceEnabled" type="checkbox" /> <small>{{ optimizeOptions.traceEnabled ? '开启后记录插入过程' : '默认关闭' }}</small></label>
+
                 <select v-model="startAnchorMode" @change="onAnchorModeChange('start')">
                   <option value="facility">设施点</option>
                   <option value="parking">停车场</option>
@@ -2547,6 +2534,7 @@ import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMi
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
 import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
+import PlanningStrategySettings from './components/PlanningStrategySettings.vue'
 import { singleTripTimeline, repairSingleTripPlan, buildSingleTripScenario } from './singleTripTimeWindow.js'
 import { buildSingleTripExport } from './singleTripExport.js'
 import { buildRouteOverviewLayers, hasCompleteRoadGeometry, routeOverviewPoints } from './routeOverview.js'
