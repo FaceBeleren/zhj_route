@@ -1238,9 +1238,12 @@
             <div class="panel-head compact"><h2>岗位原路线点位</h2><div class="assignment-point-actions"><span class="muted">已选 {{ assignmentSelectedPoints.length }} / {{ splitPlanPoints.length }}</span><button type="button" class="secondary" :disabled="loading || assignmentSelectionLocked" @click="selectAllAssignmentPoints">全选</button><button type="button" class="secondary" :disabled="loading || assignmentSelectionLocked" @click="invertAssignmentPoints">反选</button></div></div>
             <p class="muted">这里的勾选用于编辑当前排班点位套；两个全点策略始终使用岗位全部收运点。处置场／处理厂不参与收运候选，仍可作为终点。</p>
             <p v-if="assignmentFrequencyError" class="assignment-frequency-note">点位频次读取失败：{{ assignmentFrequencyError }}</p>
+            <PointIntegration :route-id="selectedSplitRoute.id" :points="splitPlanPoints" :locked="loading || assignmentSelectionLocked">
+              <template #point-info="{ point, index }"><em class="assignment-frequency" :title="assignmentFrequencyTitle(point)">频次 {{ assignmentFrequencyLabel(point) }}</em><em v-if="assignmentPointPhase(index)?.period > 1" class="assignment-phase">第{{ assignmentPointPhase(index).phase + 1 }}组</em><small style="display:block;color:#718096">{{ point.facilityTypeName || '-' }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small></template>
             <ol class="point-list split-point-list assignment-point-list">
               <li v-for="(point, index) in splitPlanPoints" :key="`${point.facilityId}-${index}`"><label class="assignment-point-option"><input type="checkbox" :checked="assignmentSelectedPointIndices.has(index)" :disabled="loading || assignmentSelectionLocked" @change="toggleAssignmentPoint(index)" /><span>{{ point.facilityName || point.facilityId }} <em class="assignment-frequency" :title="assignmentFrequencyTitle(point)">频次 {{ assignmentFrequencyLabel(point) }}</em><em v-if="assignmentPointPhase(index)?.period > 1" class="assignment-phase">第{{ assignmentPointPhase(index).phase + 1 }}组</em><small>{{ point.facilityTypeName || '-' }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small></span></label></li>
             </ol>
+            </PointIntegration>
           </section>
 
           <section v-if="selectedSplitRoute" class="panel assignment-strategy-panel">
@@ -2547,6 +2550,7 @@ import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTe
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
+import PointIntegration from './components/PointIntegration.vue'
 import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
 import PlanningStrategySettings from './components/PlanningStrategySettings.vue'
 import SearchableAnchorSelect from './components/SearchableAnchorSelect.vue'
