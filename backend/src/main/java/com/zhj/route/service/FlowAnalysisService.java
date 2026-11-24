@@ -358,6 +358,7 @@ public class FlowAnalysisService {
             }
         }
         String sql = "SELECT b.route_id AS routeId, b.fac_id AS facilityId, b.order_num AS orderNum, "
+                + "b.period AS bindingPeriod, b.collect_count AS bindingCollectCount, "
                 + "f.name AS facilityName, f.facility_type_name AS facilityTypeName, "
                 + "f.longitude_done AS longitude, f.latitude_done AS latitude "
                 + "FROM ljszy_route_fac_banding b LEFT JOIN ljszy_facility_info f ON f.id = b.fac_id "
@@ -372,15 +373,33 @@ public class FlowAnalysisService {
             point.put("facilityTypeName", row.get("facilityTypeName")); point.put("longitude", row.get("longitude"));
             point.put("latitude", row.get("latitude"));
             Map<String, Object> frequency = frequencyByPoint.get(frequencyPointKey(row.get("routeId"), row.get("facilityId")));
-            if (frequency != null) {
-                point.put("frequencyPeriod", frequency.get("frequencyPeriod"));
-                point.put("frequencyCollectCount", frequency.get("frequencyCollectCount"));
-                point.put("frequencyPeriodId", frequencyPeriodId);
-                point.put("frequencyConfigChanged", frequencyConfigChanged);
-            }
+            applyPointFrequency(point, frequency, row, frequencyPeriodId, frequencyConfigChanged);
             rows.add(point);
         }
         return rows;
+    }
+
+    private void applyPointFrequency(Map<String, Object> point, Map<String, Object> historical,
+                                     Map<String, Object> binding, Long periodId, boolean changed) {
+        if (historical != null && validPointFrequency(historical.get("frequencyPeriod"), historical.get("frequencyCollectCount"))) {
+            point.put("frequencyPeriod", historical.get("frequencyPeriod"));
+            point.put("frequencyCollectCount", historical.get("frequencyCollectCount"));
+            point.put("frequencyPeriodId", periodId);
+            point.put("frequencyConfigChanged", changed);
+            point.put("frequencySource", "HISTORICAL_SCHEDULE");
+        } else if (validPointFrequency(binding.get("bindingPeriod"), binding.get("bindingCollectCount"))) {
+            point.put("frequencyPeriod", integer(binding.get("bindingPeriod")));
+            point.put("frequencyCollectCount", integer(binding.get("bindingCollectCount")));
+            point.put("frequencySource", "ROUTE_BINDING");
+        } else {
+            point.put("frequencySource", "DEFAULT");
+        }
+    }
+
+    private boolean validPointFrequency(Object periodValue, Object countValue) {
+        Integer period = integer(periodValue);
+        Integer count = integer(countValue);
+        return period != null && period > 0 && count != null && count >= 0 && count <= period;
     }
 
     private Long representativePeriodId(List<Record> records) {
