@@ -686,7 +686,6 @@
                   </label>
                 </div>
                 <button @click="previewOptimize(false)" :disabled="!selectedRoute || loading">优化预览</button>
-                <button class="secondary" @click="showNestedPlanning = !showNestedPlanning" :disabled="!selectedRoute || !planPoints.length">多尺度嵌套规划</button>
                 <button class="feedback-button" @click="adjustByFeedback" :disabled="!selectedRoute || !feedbackFacilityIds.size || loading">优化调整<span v-if="feedbackFacilityIds.size">（{{ feedbackFacilityIds.size }} 个反馈点）</span></button>
               </div>
             </div>
@@ -710,8 +709,6 @@
             </div>
             <div v-else class="empty">选择一家公司和{{ currentTypeName }}后查看详情</div>
           </section>
-
-          <NestedRoutePlanning v-if="showNestedPlanning && selectedRoute && planPoints.length" :route-id="selectedRoute.id" :points="planPoints" @close="showNestedPlanning = false" />
 
           <section class="panel split-panel">
             <div>
@@ -2550,7 +2547,6 @@ import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTe
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
-import NestedRoutePlanning from './components/NestedRoutePlanning.vue'
 import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
 import PlanningStrategySettings from './components/PlanningStrategySettings.vue'
 import SearchableAnchorSelect from './components/SearchableAnchorSelect.vue'
@@ -3448,7 +3444,6 @@ const routes = ref([])
 const splitRoutes = ref([])
 const records = ref([])
 const planPoints = ref([])
-const showNestedPlanning = ref(false)
 const splitPlanPoints = ref([])
 const assignmentVersions = ref([])
 const insertionResultPoints = computed(() => {
