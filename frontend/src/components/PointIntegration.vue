@@ -5,7 +5,7 @@
     </button>
     <slot v-if="!opened" />
     <div v-else class="integration-body">
-      <div class="integration-heading"><div><strong>将点位封装为区域</strong><p>添加内部点，或把岗位已有点关联进来；每个内部点都可以继续整合下级。</p></div><button type="button" class="secondary" :disabled="locked" @click="save">保存本机整合草稿</button></div>
+      <div class="integration-heading"><div><strong>将点位封装为区域</strong><p>添加内部点，或把岗位已有点关联进来；每个内部点都可以继续整合下级。</p></div><div class="integration-backup-actions"><button type="button" class="secondary" :disabled="locked" @click="save">保存本机整合草稿</button><button type="button" class="secondary" @click="exportBackup">导出整合备份</button></div></div>
       <p class="integration-hint">当前为整合配置预览，尚未参与下方策略计算。原业务点位、载重、频次及现有规划方式保持原样；收起后仍使用原列表。</p>
       <p v-if="message" class="integration-message" role="status">{{ message }}</p>
       <div class="integration-tree">
@@ -101,12 +101,27 @@ function link(parent) {
 function detach(node) { if (props.locked) return; node.parentId = ''; message.value = '已恢复为顶层点，原业务信息保留；请保存草稿。' }
 function remove(node) { if (props.locked || node.originalIndex != null || children(node.id).length) return; nodes.value = nodes.value.filter(n => n.id !== node.id); if (editing.value === node.id) editing.value = ''; message.value = '已删除新增内部点；请保存草稿。' }
 function addGate(node,kind) { if (props.locked) return; node[kind].push({ name: `${kind === 'entrances' ? '入口' : '出口'}${node[kind].length + 1}`, longitude: point(node).longitude ?? '', latitude: point(node).latitude ?? '' }) }
+function exportBackup() {
+  try {
+    const raw = localStorage.getItem(key())
+    if (!raw) throw new Error('尚未保存整合草稿，请先保存后再导出。')
+    const saved = JSON.parse(raw)
+    const backup = { backupType: 'point-integration', schemaVersion: 1, exportedAt: new Date().toISOString(), origin: location.origin, routeId: props.routeId, storageKey: key(), raw, draft: saved, originalPoints: JSON.parse(JSON.stringify(props.points)), signatureMatchesCurrent: saved.signature === signature.value }
+    const stamp = new Date().toLocaleString('sv-SE').replace(/[^0-9]/g, '')
+    const filename = `点位整合备份-岗位${String(props.routeId).replace(/[^a-zA-Z0-9_-]/g, '_')}-${stamp}.json`
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' }))
+    const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    message.value = `已导出已保存的整合备份：${filename}。原草稿未改动。`
+  } catch (e) { message.value = `备份导出失败：${e.message}` }
+}
 function save() { try { validate(nodes.value); localStorage.setItem(key(), JSON.stringify({ signature: signature.value, nodes: nodes.value })); message.value = '整合草稿已保存到当前浏览器，尚未参与路线计算。' } catch(e) { message.value = e.message } }
 </script>
 <style scoped>
 .integration-toggle { margin: 0 14px 10px; display:flex; align-items:center; gap:14px; border:1px solid #bcd0e5; background:#f6faff; color:#225a91; padding:8px 12px; }
 .integration-toggle small { font-weight:normal; color:#6b7f95; }
 .integration-body { margin:0 14px 14px; border:1px solid #d5e1ec; border-radius:8px; overflow:hidden; }
+.integration-backup-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .integration-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; background:#f5f9fd; }
 .integration-heading p,.integration-editor p { margin:5px 0; font-size:12px; color:#64748b; }.integration-hint,.integration-foot { margin:0; padding:10px 16px; color:#64748b; font-size:12px; background:#fafcfe; }.integration-message { padding:0 16px; font-size:13px; color:#225a91; }
 .integration-tree { max-height:520px; overflow:auto; }.integration-row { border-top:1px solid #e8eef4; padding:8px 12px 8px calc(10px + var(--depth) * 22px); }.integration-row-main { display:flex; align-items:flex-start; gap:8px; }.tree-expander { border:0; padding:3px; width:22px; flex:none; color:#416786; background:transparent; }.tree-expander:disabled { color:#94a3b8; }.integration-node-info { flex:1; min-width:150px; font-size:14px; }.integration-node-info strong { font-weight:500; }.integration-node-info > small { display:block; color:#718096; font-size:12px; margin-top:3px; }.integration-badge { display:inline-block; margin-left:8px; padding:2px 6px; border-radius:4px; font-size:11px; background:#eaf3ff; color:#2563a6; }.integration-badge.internal { background:#eff7f4; color:#26745a; }.integration-row-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }.integration-row-actions button,.integration-editor button { font-size:12px; padding:5px 9px; }
