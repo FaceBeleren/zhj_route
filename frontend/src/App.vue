@@ -967,16 +967,17 @@
               <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:evaluation="optimizeOptions.insertionEvaluation" v-model:missing-weight-kg="optimizeOptions.missingWeightKg" />
 
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
-              <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
+              <label>起点筛选<SearchableAnchorSelect v-model="selectedStartAnchorKey" :options="startAnchorOptions" :disabled="startAnchorMode === 'manual'" label="起点筛选" @change="applySelectedStartAnchor" /></label>
               <label>终点类型<select v-model="endAnchorMode" @change="onAnchorModeChange('end')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option><option value="disposalAny">处置场任选</option><option value="terminalAny">处置场及中转站任选</option></select></label>
-              <label v-if="!isEndCandidateMode">终点筛选<select v-model="selectedEndAnchorKey" :disabled="endAnchorMode === 'manual'" @change="applySelectedEndAnchor"><option value="">请选择</option><option v-for="anchor in endAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
+              <label v-if="!isEndCandidateMode">终点筛选<SearchableAnchorSelect v-model="selectedEndAnchorKey" :options="endAnchorOptions" :disabled="endAnchorMode === 'manual'" label="终点筛选" @change="applySelectedEndAnchor" /></label>
               <div v-else class="wide-control candidate-select-field">
                 <span>候选终点（本趟自动择优）</span>
                 <div class="candidate-select">
                   <button type="button" class="candidate-select-trigger" @click="endCandidateDropdownOpen = !endCandidateDropdownOpen"><span>{{ endCandidateSummary }}</span><strong>{{ endCandidateDropdownOpen ? '收起' : '展开' }}</strong></button>
                   <div v-if="endCandidateDropdownOpen" class="candidate-select-menu">
-                    <button v-for="anchor in endAnchorOptions" :key="anchor.key" type="button" class="candidate-select-option" :class="{ active: isEndCandidateSelected(anchor.key) }" @click="toggleEndCandidate(anchor.key)"><span>{{ anchor.label }}</span><strong v-if="isEndCandidateSelected(anchor.key)">✓</strong></button>
-                    <div v-if="endAnchorOptions.length === 0" class="candidate-select-empty">暂无可选终点</div>
+                    <input v-model="endCandidateSearch" type="search" placeholder="输入名称或编号搜索终点" aria-label="搜索候选终点" />
+                    <button v-for="anchor in filteredEndAnchorOptions" :key="anchor.key" type="button" class="candidate-select-option" :class="{ active: isEndCandidateSelected(anchor.key) }" @click="toggleEndCandidate(anchor.key)"><span>{{ anchor.label }}</span><strong v-if="isEndCandidateSelected(anchor.key)">✓</strong></button>
+                    <div v-if="filteredEndAnchorOptions.length === 0" class="candidate-select-empty">没有匹配的终点</div>
                   </div>
                 </div>
               </div>
@@ -1184,16 +1185,17 @@
               <PlanningStrategySettings v-model:strategy="optimizeOptions.multiRouteStrategy" v-model:evaluation="optimizeOptions.insertionEvaluation" v-model:missing-weight-kg="optimizeOptions.missingWeightKg" />
 
               <label>起点类型<select v-model="startAnchorMode" @change="onAnchorModeChange('start')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option></select></label>
-              <label>起点筛选<select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor"><option value="">请选择</option><option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
+              <label>起点筛选<SearchableAnchorSelect v-model="selectedStartAnchorKey" :options="startAnchorOptions" :disabled="startAnchorMode === 'manual'" label="起点筛选" @change="applySelectedStartAnchor" /></label>
               <label>终点类型<select v-model="endAnchorMode" @change="onAnchorModeChange('end')"><option value="facility">设施点</option><option value="parking">停车场</option><option value="manual">手填</option><option value="disposalAny">处置场任选</option><option value="terminalAny">处置场及中转站任选</option></select></label>
-              <label v-if="!isEndCandidateMode">终点筛选<select v-model="selectedEndAnchorKey" :disabled="endAnchorMode === 'manual'" @change="applySelectedEndAnchor"><option value="">请选择</option><option v-for="anchor in endAnchorOptions" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
+              <label v-if="!isEndCandidateMode">终点筛选<SearchableAnchorSelect v-model="selectedEndAnchorKey" :options="endAnchorOptions" :disabled="endAnchorMode === 'manual'" label="终点筛选" @change="applySelectedEndAnchor" /></label>
               <div v-else class="wide-control candidate-select-field">
                 <span>候选终点（本趟自动择优）</span>
                 <div class="candidate-select">
                   <button type="button" class="candidate-select-trigger" @click="endCandidateDropdownOpen = !endCandidateDropdownOpen"><span>{{ endCandidateSummary }}</span><strong>{{ endCandidateDropdownOpen ? '收起' : '展开' }}</strong></button>
                   <div v-if="endCandidateDropdownOpen" class="candidate-select-menu">
-                    <button v-for="anchor in endAnchorOptions" :key="anchor.key" type="button" class="candidate-select-option" :class="{ active: isEndCandidateSelected(anchor.key) }" @click="toggleEndCandidate(anchor.key)"><span>{{ anchor.label }}</span><strong v-if="isEndCandidateSelected(anchor.key)">✓</strong></button>
-                    <div v-if="endAnchorOptions.length === 0" class="candidate-select-empty">暂无可选终点</div>
+                    <input v-model="endCandidateSearch" type="search" placeholder="输入名称或编号搜索终点" aria-label="搜索候选终点" />
+                    <button v-for="anchor in filteredEndAnchorOptions" :key="anchor.key" type="button" class="candidate-select-option" :class="{ active: isEndCandidateSelected(anchor.key) }" @click="toggleEndCandidate(anchor.key)"><span>{{ anchor.label }}</span><strong v-if="isEndCandidateSelected(anchor.key)">✓</strong></button>
+                    <div v-if="filteredEndAnchorOptions.length === 0" class="candidate-select-empty">没有匹配的终点</div>
                   </div>
                 </div>
               </div>
@@ -1557,12 +1559,7 @@
               </label>
               <label>
                 起点筛选
-                <select v-model="selectedStartAnchorKey" :disabled="startAnchorMode === 'manual'" @change="applySelectedStartAnchor">
-                  <option value="">请选择</option>
-                  <option v-for="anchor in startAnchorOptions" :key="anchor.key" :value="anchor.key">
-                    {{ anchor.label }}
-                  </option>
-                </select>
+                <SearchableAnchorSelect v-model="selectedStartAnchorKey" :options="startAnchorOptions" :disabled="startAnchorMode === 'manual'" label="起点筛选" @change="applySelectedStartAnchor" />
               </label>
               <label>
                 终点类型
@@ -1576,12 +1573,7 @@
               </label>
               <label v-if="!isEndCandidateMode">
                 终点筛选
-                <select v-model="selectedEndAnchorKey" :disabled="endAnchorMode === 'manual'" @change="applySelectedEndAnchor">
-                  <option value="">请选择</option>
-                  <option v-for="anchor in endAnchorOptions" :key="anchor.key" :value="anchor.key">
-                    {{ anchor.label }}
-                  </option>
-                </select>
+                <SearchableAnchorSelect v-model="selectedEndAnchorKey" :options="endAnchorOptions" :disabled="endAnchorMode === 'manual'" label="终点筛选" @change="applySelectedEndAnchor" />
               </label>
               <div v-else class="wide-control candidate-select-field">
                 <span>候选终点（本趟自动择优）</span>
@@ -1591,8 +1583,9 @@
                     <strong>{{ endCandidateDropdownOpen ? '收起' : '展开' }}</strong>
                   </button>
                   <div v-if="endCandidateDropdownOpen" class="candidate-select-menu">
+                    <input v-model="endCandidateSearch" type="search" placeholder="输入名称或编号搜索终点" aria-label="搜索候选终点" />
                     <button
-                      v-for="anchor in endAnchorOptions"
+                      v-for="anchor in filteredEndAnchorOptions"
                       :key="anchor.key"
                       type="button"
                       class="candidate-select-option"
@@ -1602,7 +1595,7 @@
                       <span>{{ anchor.label }}</span>
                       <strong v-if="isEndCandidateSelected(anchor.key)">✓</strong>
                     </button>
-                    <div v-if="endAnchorOptions.length === 0" class="candidate-select-empty">暂无可选终点</div>
+                    <div v-if="filteredEndAnchorOptions.length === 0" class="candidate-select-empty">没有匹配的终点</div>
                   </div>
                 </div>
               </div>
@@ -2556,6 +2549,7 @@ import PlannedMileageCard from './components/PlannedMileageCard.vue'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
 import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
 import PlanningStrategySettings from './components/PlanningStrategySettings.vue'
+import SearchableAnchorSelect from './components/SearchableAnchorSelect.vue'
 import { singleTripTimeline, repairSingleTripPlan, buildSingleTripScenario } from './singleTripTimeWindow.js'
 import { buildSingleTripExport } from './singleTripExport.js'
 import { buildRouteOverviewLayers, hasCompleteRoadGeometry, routeOverviewPoints } from './routeOverview.js'
@@ -4449,6 +4443,12 @@ const selectedStartAnchorKey = ref('')
 const selectedEndAnchorKey = ref('')
 const selectedEndCandidateKeys = ref([])
 const endCandidateDropdownOpen = ref(false)
+const endCandidateSearch = ref('')
+const filteredEndAnchorOptions = computed(() => {
+  const words = endCandidateSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return endAnchorOptions.value.filter(anchor => words.every(word =>
+    [anchor.label, anchor.facilityName, anchor.facilityId, anchor.code].join(' ').toLowerCase().includes(word)))
+})
 const selectedCompanyPointIds = ref(new Set())
 const dispatchVehicles = ref([])
 const dispatchMode = ref('USER_ORDER')
@@ -6174,6 +6174,7 @@ function onAnchorModeChange(prefix) {
   selectedEndAnchorKey.value = ''
   selectedEndCandidateKeys.value = []
   endCandidateDropdownOpen.value = false
+  endCandidateSearch.value = ''
   if (isEndCandidateMode.value) {
     selectedEndCandidateKeys.value = endAnchorOptions.value.map((anchor) => anchor.key)
     applySelectedEndCandidates()
