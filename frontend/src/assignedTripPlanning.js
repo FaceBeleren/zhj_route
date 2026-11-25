@@ -115,3 +115,76 @@ export function assignPointsByTripTime(trips, points, isViolation) {
   })
   return { indices, pending, assignedCount }
 }
+
+
+// Seeded geographic grouping: existing members stay fixed; only pending points move.
+export function assignPointsByTripLocation(trips, points, isViolation) {
+  const valid = point => point && point.longitude != null && point.longitude !== ''
+    && point.latitude != null && point.latitude !== '' && Number.isFinite(Number(point.longitude))
+    && Number.isFinite(Number(point.latitude)) && Math.abs(Number(point.longitude)) <= 180 && Math.abs(Number(point.latitude)) <= 90
+  const center = members => ({ longitude: members.reduce((sum, p) => sum + Number(p.longitude), 0) / members.length,
+    latitude: members.reduce((sum, p) => sum + Number(p.latitude), 0) / members.length })
+  const distance = (a, b) => {
+    const rad = Math.PI / 180
+    const h = Math.sin((a.latitude - b.latitude) * rad / 2) ** 2
+      + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin((a.longitude - b.longitude) * rad / 2) ** 2
+    return 2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, h)))
+  }
+  const fixed = trips.map(trip => [...trip.indices])
+  const assigned = new Set(fixed.flat())
+  const pending = []
+  const candidates = []
+  const eligible = trips.map(trip => {
+    if (trip.timeBegin || trip.timeEnd) tripTimeRange(trip)
+    return trip.acceptsInsertions !== false
+  })
+  points.forEach((point, index) => {
+    if (assigned.has(index)) return
+    if (!valid(point)) { pending.push({ index, reason: '缺少有效经纬度' }); return }
+    const restricted = ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].some(key => point[key])
+    const choices = trips.flatMap((trip, tripIndex) => {
+      if (!eligible[tripIndex]) return []
+      if (!restricted) return [tripIndex]
+      if (!trip.timeBegin || !trip.timeEnd) return []
+      return assignPointsByTripTime([{ ...trip, indices: [] }], [point], isViolation).assignedCount ? [tripIndex] : []
+    })
+    if (!choices.length) pending.push({ index, reason: '没有接收待分配点且符合时间限制的趟次' })
+    else candidates.push({ index, choices })
+  })
+  const centers = fixed.map(members => {
+    const coordinates = members.map(index => points[index]).filter(valid)
+    return coordinates.length ? center(coordinates) : null
+  })
+  // Empty trips use farthest available seeds, never the shared parking/disposal site.
+  const seeds = new Set()
+  trips.forEach((trip, tripIndex) => {
+    if (centers[tripIndex] || !eligible[tripIndex]) return
+    const options = candidates.filter(item => item.choices.includes(tripIndex) && !seeds.has(item.index))
+    options.sort((a, b) => {
+      const existing = centers.filter(Boolean)
+      const score = item => existing.length ? Math.min(...existing.map(c => distance(points[item.index], c))) : 0
+      return score(b) - score(a) || a.index - b.index
+    })
+    if (options.length) { centers[tripIndex] = points[options[0].index]; seeds.add(options[0].index) }
+  })
+  let indices = fixed.map(items => [...items]), previous = ''
+  for (let iteration = 0; iteration < 30; iteration++) {
+    indices = fixed.map(items => [...items])
+    candidates.forEach(item => {
+      const choices = item.choices.filter(index => centers[index])
+      choices.sort((a, b) => distance(points[item.index], centers[a]) - distance(points[item.index], centers[b])
+        || indices[a].length - indices[b].length || a - b)
+      if (choices.length) indices[choices[0]].push(item.index)
+    })
+    const signature = JSON.stringify(indices)
+    if (signature === previous) break
+    previous = signature
+    indices.forEach((members, index) => {
+      const coordinates = members.map(i => points[i]).filter(valid)
+      if (coordinates.length) centers[index] = center(coordinates)
+    })
+  }
+  const finalAssigned = new Set(indices.flat())
+  candidates.filter(item => !finalAssigned.has(item.index)).forEach(item => pending.push({ index: item.index, reason: '没有可用的地理分组中心' }))
+  return { indices, pending, assignedCount: candidates.filter(item => finalAssigned.has(item.index)).length }
+}

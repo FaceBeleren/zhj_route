@@ -1,28 +1,30 @@
 <template>
   <section class="panel assigned-trip-planning">
     <div class="panel-head">
-      <div><h2>指定趟次后填充</h2><span class="muted">{{ context.savedPlan?.groupName || context.originRouteName }}</span></div>
+      <div><h2>趟次分组</h2><span class="muted">{{ context.savedPlan?.groupName || context.originRouteName }}</span></div>
       <button type="button" class="secondary" @click="$emit('close')">{{ context.savedPlan ? '返回方案库' : '返回岗位分配' }}</button>
     </div>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="status" role="status">{{ status }}</p>
 
     <template v-if="!routes.length">
-      <p>逐趟勾选必收点。同一个点可以在不同趟收运。坐标途经点按录入顺序经过。</p>
+      <p>先设置趟数与时间，按时间限制分组，再按地理位置分配剩余点，确认分组后生成路线。同一个点仍可手动安排到不同趟。</p>
       <div class="trip-actions">
         <label>趟数 <input v-model="tripCount" type="number" min="1" step="1" :disabled="busy" /></label>
         <button type="button" class="secondary" :disabled="busy" @click="setTripCount">设置趟数</button>
         <button type="button" class="secondary" :disabled="busy" @click="addTrip">增加一趟</button>
       </div>
       <p class="muted">逐趟填写起止时间后自动分配。保留手动勾选；无时间限制的点留待手动安排。多趟匹配时优先可收运时间最长的趟，平局优先点少的趟。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
-      <button type="button" class="secondary" :disabled="busy" @click="autoAssign">自动分配</button>
+      <button type="button" class="secondary" :disabled="busy" @click="autoAssign">按时间自动分配</button>
+      <button type="button" class="secondary" :disabled="busy" @click="autoAssignLocation">按位置分配剩余点</button>
+      <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。分组不计算道路里程，也不限制载重。</p>
       <ul v-if="allocationPending.length" class="insertion-queue">
         <li v-for="item in allocationPending" :key="item.index">{{ pointName(context.points[item.index]) }}：{{ item.reason }}</li>
       </ul>
       <div class="route-display-toggle trip-tabs">
         <button v-for="(trip, index) in trips" :key="trip.id" type="button" :disabled="busy"
           :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点</button>
-        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ context.points.length - assignedIndices.size }}点（已勾选 {{ selectedRemaining.length }}点）</button>
+        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ context.points.length - assignedIndices.size }}点</button>
       </div>
 
       <fieldset :disabled="busy">
@@ -50,16 +52,16 @@
             </li>
           </ol>
         </template>
-        <p v-else>已安排到任意一趟的点会从这里排除。勾选希望在生成后逐个插入的点。</p>
+        <p v-else>这里显示尚未归入任何趟的点。点击“按位置分配剩余点”完成地理分组，也可切换到某趟手动勾选。</p>
         <div class="trip-actions">
           <input v-model.trim="query" type="search" placeholder="搜索点位" aria-label="搜索点位" />
-          <button type="button" class="secondary" @click="selectVisible(true)">勾选当前列表</button>
-          <button type="button" class="secondary" @click="selectVisible(false)">取消当前列表勾选</button>
+          <button v-if="editedTrip" type="button" class="secondary" @click="selectVisible(true)">勾选当前列表</button>
+          <button v-if="editedTrip" type="button" class="secondary" @click="selectVisible(false)">取消当前列表勾选</button>
         </div>
         <ol class="point-list split-point-list assignment-point-list">
           <li v-for="{ point, index } in visiblePoints" :key="index">
             <label class="assignment-point-option">
-              <input type="checkbox" :checked="activeSelection.includes(index)" @change="togglePoint(index, $event.target.checked)" />
+              <input v-if="editedTrip" type="checkbox" :checked="activeSelection.includes(index)" @change="togglePoint(index, $event.target.checked)" />
               <span>{{ pointName(point) }} <em class="assignment-frequency">频次 {{ point.frequencyLabel }}</em>
                 <small>{{ pointRestrictionLabel(point) }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small>
               </span>
@@ -73,11 +75,11 @@
     <template v-else>
       <div class="trip-actions">
         <button type="button" v-if="!context.savedPlan" class="secondary" :disabled="busy" @click="editConfiguration">返回配置</button>
-        <button type="button" :disabled="busy || !queue.length" @click="insertNext">{{ busy ? '正在计算道路…' : '插入下一个点' }}</button>
-        <button type="button" class="secondary" :disabled="busy || !history.length" @click="undo">回退一个点</button>
+        <button v-if="context.savedPlan" type="button" :disabled="busy || !queue.length" @click="insertNext">{{ busy ? '正在计算道路…' : '插入下一个点' }}</button>
+        <button v-if="context.savedPlan" type="button" class="secondary" :disabled="busy || !history.length" @click="undo">回退一个点</button>
         <button type="button" :disabled="busy" @click="save">确认保存</button>
       </div>
-      <details open>
+      <details v-if="context.savedPlan" open>
         <summary>插入顺序 · 待插入 {{ queue.length }} 点 · 已插入 {{ history.length }} 点</summary>
         <ol class="insertion-queue">
           <li v-for="(index, position) in queue" :key="index">
@@ -87,6 +89,7 @@
           </li>
         </ol>
       </details>
+      <p v-if="!context.savedPlan && queue.length" class="warning">仍有 {{ queue.length }} 个未分组点，返回配置可继续分配；保存时会保留待分配点。</p>
       <div class="flow-actual-distance-grid trip-mileage">
         <PlannedMileageCard :mileage="mileage" note="按每趟所选起终点统计。" />
       </div>
@@ -119,7 +122,7 @@ import RouteMapPanel from './RouteMapPanel.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { singleTripTimeline } from '../singleTripTimeWindow.js'
-import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
+import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
 const emit = defineEmits(['close', 'save'])
@@ -273,6 +276,18 @@ async function run(message, work) {
   }
 }
 
+function autoAssignLocation() {
+  error.value = ''
+  status.value = ''
+  try {
+    const result = assignPointsByTripLocation(trips.value, context.points, context.isViolation)
+    trips.value.forEach((trip, index) => { trip.indices = result.indices[index] })
+    remainingSelection.value = remainingSelection.value.filter(index => !result.indices.flat().includes(index))
+    allocationPending.value = result.pending
+    status.value = `按位置分组完成：本次分配 ${result.assignedCount} 点；${result.indices.map((items, index) => `第${index + 1}趟 ${items.length} 点`).join('、')}；待分配 ${result.pending.length} 点。`
+  } catch (err) { error.value = err.message }
+}
+
 function autoAssign() {
   error.value = ''
   status.value = ''
@@ -300,7 +315,7 @@ function generate() {
     const result = await context.resolve(inputs, null, signal)
     if (signal.aborted) return
     routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, timeBegin: trips.value[index].timeBegin, timeEnd: trips.value[index].timeEnd, acceptsInsertions: inputs[index].acceptsInsertions }))
-    queue.value = [...selectedRemaining.value]
+    queue.value = context.points.map((_, index) => index).filter(index => !assignedIndices.value.has(index))
     history.value = []
     status.value = `已生成 ${routes.value.length} 趟。`
   })

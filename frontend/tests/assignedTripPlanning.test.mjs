@@ -69,3 +69,31 @@ test('多趟匹配优先最长可用时间，平局优先点少的趟', () => {
   assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00'), trip('08:00', '10:00')], points, violation).indices, [[], [0]])
   assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00', [1]), trip('08:00', '09:00')], points, violation).indices, [[1], [0]])
 })
+
+
+import { assignPointsByTripLocation } from '../src/assignedTripPlanning.js'
+const geo = (longitude, latitude = 36) => ({ longitude, latitude })
+test('位置聚类固定已有分组，将剩余点分到附近趟，保留缺坐标点', () => {
+  const trips = [trip('06:00', '08:00', [0]), trip('09:00', '11:00', [1])]
+  const points = [geo(117), geo(118), geo(117.01), geo(117.99), { longitude: '', latitude: 36 }]
+  const result = assignPointsByTripLocation(trips, points, violation)
+  assert.deepEqual(result.indices, [[0, 2], [1, 3]])
+  assert.deepEqual(result.pending.map(p => p.index), [4])
+  assert.deepEqual(trips.map(t => t.indices), [[0], [1]])
+  assert.equal(assignPointsByTripLocation(trips.map((t, i) => ({ ...t, indices: result.indices[i] })), points, violation).assignedCount, 0)
+})
+test('位置分组保留时间约束并避开关闭接收的趟次', () => {
+  const trips = [trip('06:00', '08:00', [0]), trip('09:00', '11:00', [1])]
+  const points = [geo(117), geo(118), { ...geo(117.01), allowTimeBegin: '09:00', allowTimeEnd: '10:00' },
+    { ...geo(117.02), allowTimeBegin: '14:00', allowTimeEnd: '15:00' }]
+  assert.deepEqual(assignPointsByTripLocation(trips, points, violation).indices, [[0], [1, 2]])
+  trips[1].acceptsInsertions = false
+  assert.deepEqual(assignPointsByTripLocation(trips, points, violation).pending.map(p => p.index), [2, 3])
+})
+test('没有已有点的空趟自动选种子并形成地理分组', () => {
+  const points = [geo(117), geo(117.01), geo(118), geo(118.01)]
+  const result = assignPointsByTripLocation([trip('', ''), trip('', '')], points, violation)
+  assert.deepEqual(result.indices, [[0, 1], [2, 3]])
+  assert.equal(result.assignedCount, 4)
+  assert.deepEqual(result.pending, [])
+})

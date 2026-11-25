@@ -1271,8 +1271,8 @@
                 <div class="assignment-strategy-actions"><button type="button" class="secondary" :aria-pressed="planningView === 'SINGLE'" @click="planningView = 'SINGLE'">查看结果</button><button type="button" :disabled="singleTripRunning || singleTripRepairRunning || fixedMasterRunning || assignmentBatchRunning || assignmentTripReorderRunning || !splitPlanPoints.length" @click="planningView = 'SINGLE'; generateSingleTripPlan()">{{ singleTripRunning ? '正在生成…' : '生成全点单趟' }}</button></div>
               </article>
               <article class="assignment-strategy-card">
-                <h3>指定趟次后填充</h3>
-                <p>先指定每趟的场站、点位和途经坐标，再把待分配点逐个插入。</p>
+                <h3>趟次分组</h3>
+                <p>先设置各趟时间并分配受限点，再按地理位置分组剩余点，最后生成路线。</p>
                 <div class="assignment-strategy-actions">
                   <button type="button" :disabled="loading || !splitPlanPoints.length" @click="openAssignedTripPlanning">配置趟次</button>
                 </div>
