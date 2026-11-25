@@ -26,3 +26,46 @@ test('保存调整后的趟序、固定起终点以及尚未插入的点', () =>
   assert.deepEqual(result.request.pendingPoints, [pending])
   assert.deepEqual(result.summary.disconnectedTrips, [2])
 })
+
+
+import { assignPointsByTripTime, tripTimeRange } from '../src/assignedTripPlanning.js'
+const violation = (point, total) => {
+  const clock = total % 1440
+  const parse = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m }
+  const within = (begin, end) => begin <= end ? clock >= begin && clock <= end : clock >= begin || clock <= end
+  return Boolean(point.allowTimeBegin && !within(parse(point.allowTimeBegin), parse(point.allowTimeEnd)))
+    || Boolean(point.barredTimeBegin && within(parse(point.barredTimeBegin), parse(point.barredTimeEnd)))
+}
+const trip = (timeBegin, timeEnd, indices = []) => ({ timeBegin, timeEnd, indices })
+test('按允许和禁止时段分配，保留手动点，无限制及无法匹配点留待安排', () => {
+  const points = [
+    { allowTimeBegin: '06:00', allowTimeEnd: '07:00' },
+    { allowTimeBegin: '10:00', allowTimeEnd: '11:00' },
+    {},
+    { allowTimeBegin: '15:00', allowTimeEnd: '16:00' },
+    { barredTimeBegin: '05:00', barredTimeEnd: '08:00' },
+    { allowTimeBegin: '06:00', allowTimeEnd: '07:00' }
+  ]
+  const trips = [trip('05:00', '08:00'), trip('09:00', '12:00', [5])]
+  const result = assignPointsByTripTime(trips, points, violation)
+  assert.deepEqual(result.indices, [[0], [5, 1, 4]])
+  assert.deepEqual(result.pending.map(item => item.index), [2, 3])
+  assert.deepEqual(trips[0].indices, [])
+  assert.equal(assignPointsByTripTime(trips.map((t, i) => ({ ...t, indices: result.indices[i] })), points, violation).assignedCount, 0)
+})
+test('支持跨午夜，按完整作业时长匹配，并拒绝未填及错误时间', () => {
+  const result = assignPointsByTripTime([trip('23:00', '02:00')], [
+    { allowTimeBegin: '00:10', allowTimeEnd: '01:00' },
+    { allowTimeBegin: '01:55', allowTimeEnd: '02:30', operationDurationMinutes: 10 },
+    { allowTimeBegin: '29:00' }
+  ], violation)
+  assert.deepEqual(result.indices, [[0]])
+  assert.deepEqual(result.pending.map(item => item.index), [1, 2])
+  assert.throws(() => tripTimeRange(trip('', '10:00')))
+  assert.throws(() => tripTimeRange(trip('10:00', '10:00')))
+})
+test('多趟匹配优先最长可用时间，平局优先点少的趟', () => {
+  const points = [{ allowTimeBegin: '06:00', allowTimeEnd: '10:00' }]
+  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00'), trip('08:00', '10:00')], points, violation).indices, [[], [0]])
+  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00', [1]), trip('08:00', '09:00')], points, violation).indices, [[1], [0]])
+})

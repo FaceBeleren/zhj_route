@@ -14,10 +14,15 @@
         <button type="button" class="secondary" :disabled="busy" @click="setTripCount">设置趟数</button>
         <button type="button" class="secondary" :disabled="busy" @click="addTrip">增加一趟</button>
       </div>
+      <p class="muted">逐趟填写起止时间后自动分配。保留手动勾选；无时间限制的点留待手动安排。多趟匹配时优先可收运时间最长的趟，平局优先点少的趟。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
+      <button type="button" class="secondary" :disabled="busy" @click="autoAssign">自动分配</button>
+      <ul v-if="allocationPending.length" class="insertion-queue">
+        <li v-for="item in allocationPending" :key="item.index">{{ pointName(context.points[item.index]) }}：{{ item.reason }}</li>
+      </ul>
       <div class="route-display-toggle trip-tabs">
         <button v-for="(trip, index) in trips" :key="trip.id" type="button" :disabled="busy"
-          :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.indices.length }}点</button>
-        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ selectedRemaining.length }}点</button>
+          :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点</button>
+        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ context.points.length - assignedIndices.size }}点（已勾选 {{ selectedRemaining.length }}点）</button>
       </div>
 
       <fieldset :disabled="busy">
@@ -27,6 +32,10 @@
             <label>终点 <select v-model="editedTrip.endKey"><option value="">选择终点</option><option v-for="anchor in context.anchors" :key="anchor.key" :value="anchor.key">{{ anchor.label }}</option></select></label>
             <label><input v-model="editedTrip.acceptsInsertions" type="checkbox" /> 接收待分配点</label>
             <button v-if="trips.length > 1" type="button" class="secondary" @click="removeTrip(activeTrip)">删除本趟</button>
+          </div>
+          <div class="trip-actions">
+            <label>开始时间 <input v-model="editedTrip.timeBegin" type="time" /></label>
+            <label>结束时间 <input v-model="editedTrip.timeEnd" type="time" /></label>
           </div>
           <div class="trip-actions waypoint-entry">
             <strong>坐标途经点（BD-09）</strong>
@@ -52,7 +61,7 @@
             <label class="assignment-point-option">
               <input type="checkbox" :checked="activeSelection.includes(index)" @change="togglePoint(index, $event.target.checked)" />
               <span>{{ pointName(point) }} <em class="assignment-frequency">频次 {{ point.frequencyLabel }}</em>
-                <small>{{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small>
+                <small>{{ pointRestrictionLabel(point) }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small>
               </span>
             </label>
           </li>
@@ -81,7 +90,7 @@
       <div class="flow-actual-distance-grid trip-mileage">
         <PlannedMileageCard :mileage="mileage" note="按每趟所选起终点统计。" />
       </div>
-      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。</p>
+      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。配置时间仅用于点位归属；下方预计行程仍按整体出发时间连续计算。</p>
       <p v-if="disconnectedTrips.length" class="warning">第{{ disconnectedTrips.join('、') }}趟的起点与上一趟终点不同，趟间接驳道路未计入总里程。</p>
       <div class="trip-summary">
         <article v-for="(leg, index) in scheduled" :key="routes[index].id" class="multi-route-card">
@@ -89,6 +98,7 @@
             <strong>第{{ index + 1 }}趟 · {{ leg.pointCount }}点 · {{ formatKg(leg.weightKg) }} · {{ formatKm(leg.distance) }} · {{ leg.startTime }}—{{ leg.endTime }}</strong>
             <button type="button" class="secondary" :disabled="busy || index === 0" @click="moveTrip(index, -1)">上移</button>
             <button type="button" class="secondary" :disabled="busy || index === routes.length - 1" @click="moveTrip(index, 1)">下移</button>
+            <small v-if="routes[index].timeBegin" class="muted">分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
             <small v-if="!routes[index].acceptsInsertions" class="muted">本趟不接收待分配点</small>
             <small v-if="leg.weightKg > context.capacityKg + 1e-6" class="warning">超过额定载重</small>
             <small v-if="leg.violationCount" class="warning">时间窗冲突 {{ leg.violationCount }} 处</small>
@@ -109,7 +119,7 @@ import RouteMapPanel from './RouteMapPanel.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { singleTripTimeline } from '../singleTripTimeWindow.js'
-import { buildAssignedTripSavePayload, tripEndpoint } from '../assignedTripPlanning.js'
+import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
 const emit = defineEmits(['close', 'save'])
@@ -131,6 +141,7 @@ const history = ref([])
 const busy = ref(false)
 const error = ref('')
 const status = ref('')
+const allocationPending = ref([])
 
 const editedTrip = computed(() => trips.value[activeTrip.value])
 const assignedIndices = computed(() => new Set(trips.value.flatMap(trip => trip.indices)))
@@ -146,7 +157,7 @@ const scheduled = computed(() => {
     cursor = timeline.endMinutes
     const leg = timeline.legs[0]
     const weightKg = leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0)
-    return { ...leg, no: index + 1, weightKg, acceptsInsertions: route.acceptsInsertions }
+    return { ...leg, no: index + 1, weightKg, acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd }
   })
 })
 const mileage = computed(() => summarizeSingleTripMileage(scheduled.value))
@@ -186,6 +197,8 @@ function newTrip() {
     startKey: trips.value.at(-1)?.endKey || context.defaultStartKey,
     endKey: context.defaultEndKey,
     acceptsInsertions: true,
+    timeBegin: '',
+    timeEnd: '',
     indices: [],
     waypoints: []
   }
@@ -260,8 +273,21 @@ async function run(message, work) {
   }
 }
 
+function autoAssign() {
+  error.value = ''
+  status.value = ''
+  try {
+    const result = assignPointsByTripTime(trips.value, context.points, context.isViolation)
+    trips.value.forEach((trip, index) => { trip.indices = result.indices[index] })
+    remainingSelection.value = remainingSelection.value.filter(index => !result.indices.flat().includes(index))
+    allocationPending.value = result.pending
+    status.value = `本次自动分配 ${result.assignedCount} 点；各趟现有 ${result.indices.map((items, index) => `第${index + 1}趟 ${items.length} 点`).join('、')}；待安排 ${result.pending.length} 点。`
+  } catch (err) { error.value = err.message }
+}
+
 function generate() {
   return run('正在优化各趟必收点…', async signal => {
+    trips.value.forEach(trip => { if (trip.timeBegin || trip.timeEnd) tripTimeRange(trip) })
     const inputs = trips.value.map(trip => ({
       acceptsInsertions: trip.acceptsInsertions,
       points: [
@@ -273,7 +299,7 @@ function generate() {
     }))
     const result = await context.resolve(inputs, null, signal)
     if (signal.aborted) return
-    routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, acceptsInsertions: inputs[index].acceptsInsertions }))
+    routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, timeBegin: trips.value[index].timeBegin, timeEnd: trips.value[index].timeEnd, acceptsInsertions: inputs[index].acceptsInsertions }))
     queue.value = [...selectedRemaining.value]
     history.value = []
     status.value = `已生成 ${routes.value.length} 趟。`
