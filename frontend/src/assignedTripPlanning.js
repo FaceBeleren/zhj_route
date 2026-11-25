@@ -13,6 +13,8 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
     acceptsInsertions: leg.acceptsInsertions,
     timeBegin: leg.timeBegin,
     timeEnd: leg.timeEnd,
+    targetLoadKg: leg.targetLoadKg,
+    lockedFacilityIds: leg.lockedFacilityIds,
     routeName: `第${leg.no}趟`,
     pointCount: leg.pointCount,
     estimatedWeightKg: leg.weightKg,

@@ -17,13 +17,32 @@
       <p class="muted">逐趟填写起止时间后自动分配。保留手动勾选；无时间限制的点留待手动安排。多趟匹配时优先可收运时间最长的趟，平局优先点少的趟。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssign">按时间自动分配</button>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssignLocation">按位置分配剩余点</button>
-      <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。分组不计算道路里程，也不限制载重。</p>
+      <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。初始分组不计算道路里程，也不限制载重；可随后点击装载调整按钮。</p>
+      <fieldset :disabled="busy">
+        <legend>装载调整（点击按钮才执行）</legend>
+        <div class="trip-actions">
+          <label>模式 <select v-model="balanceMode"><option value="FRONT">前趟优先满载</option><option value="AVERAGE">平均装载</option><option value="CUSTOM">自定义每趟目标</option></select></label>
+          <label v-if="balanceMode !== 'CUSTOM'">目标装载率 <input v-model.number="targetRate" type="number" min="1" max="100" /> %</label>
+          <span>额定载重 {{ formatWeight(context.capacityKg) }}</span>
+          <button type="button" :disabled="trips.length < 2" @click="adjustLoads">按装载目标调整</button>
+          <button type="button" class="secondary" :disabled="!balanceUndo" @click="undoBalance">撤销本次调整</button>
+        </div>
+        <p class="muted">先完成时间与位置分组，再点击调整。仅移动已分组且未锁定的点；检查时间与额定载重，优先转移边界点，支持单点、相邻两点及点位交换。手动勾选的点默认锁定，可在列表解锁。待分配点不参与。</p>
+        <table v-if="balanceResult"><thead><tr><th>趟次</th><th>调整前</th><th>目标</th><th>调整后</th><th>距目标</th></tr></thead><tbody>
+          <tr v-for="(weight, index) in balanceResult.loads" :key="index"><td>第{{ index + 1 }}趟</td><td>{{ formatKg(balanceResult.beforeLoads[index]) }}</td><td>{{ formatKg(balanceResult.targets[index]) }}</td><td>{{ formatKg(weight) }}</td><td>{{ formatKg(weight - balanceResult.targets[index]) }}</td></tr>
+        </tbody></table>
+        <p v-if="balanceResult">本次执行 {{ balanceResult.moves.length }} 步转移／交换。时间仅校验时段匹配，路线行驶与实际作业时间仍需生成后核对。</p>
+        <details v-if="balanceResult?.moves.length"><summary>查看本次点位转移明细</summary><ol class="insertion-queue">
+          <li v-for="(move, index) in balanceResult.moves" :key="index">第{{ move.from + 1 }}趟 → 第{{ move.to + 1 }}趟：{{ move.outgoing.map(i => pointName(context.points[i])).join('、') }}<template v-if="move.incoming.length">；交换回第{{ move.from + 1 }}趟：{{ move.incoming.map(i => pointName(context.points[i])).join('、') }}</template></li>
+        </ol></details>
+        <p v-for="warning in balanceResult?.warnings || []" :key="warning" class="warning">{{ warning }}</p>
+      </fieldset>
       <ul v-if="allocationPending.length" class="insertion-queue">
         <li v-for="item in allocationPending" :key="item.index">{{ pointName(context.points[item.index]) }}：{{ item.reason }}</li>
       </ul>
       <div class="route-display-toggle trip-tabs">
         <button v-for="(trip, index) in trips" :key="trip.id" type="button" :disabled="busy"
-          :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点</button>
+          :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点 · {{ formatKg(tripWeight(trip)) }}</button>
         <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ context.points.length - assignedIndices.size }}点</button>
       </div>
 
@@ -36,6 +55,7 @@
             <button v-if="trips.length > 1" type="button" class="secondary" @click="removeTrip(activeTrip)">删除本趟</button>
           </div>
           <div class="trip-actions">
+            <label v-if="balanceMode === 'CUSTOM'">目标重量 kg <input v-model.number="editedTrip.targetLoadKg" type="number" min="0" :max="context.capacityKg" /></label>
             <label>开始时间 <input v-model="editedTrip.timeBegin" type="time" /></label>
             <label>结束时间 <input v-model="editedTrip.timeEnd" type="time" /></label>
           </div>
@@ -66,6 +86,7 @@
                 <small>{{ pointRestrictionLabel(point) }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small>
               </span>
             </label>
+            <label v-if="editedTrip?.indices.includes(index)"><input type="checkbox" :checked="editedTrip.lockedIndices.includes(index)" @change="setPointLocked(index, $event.target.checked)" /> 锁定本趟</label>
           </li>
         </ol>
       </fieldset>
@@ -124,6 +145,8 @@ import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { singleTripTimeline } from '../singleTripTimeWindow.js'
 import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
+import { balanceTripLoads } from '../tripLoadBalancing.js'
+
 const props = defineProps({ context: { type: Object, required: true } })
 const emit = defineEmits(['close', 'save'])
 const context = props.context
@@ -145,6 +168,12 @@ const busy = ref(false)
 const error = ref('')
 const status = ref('')
 const allocationPending = ref([])
+const balanceMode = ref('FRONT')
+const targetRate = ref(100)
+const balanceResult = ref(null)
+const balanceUndo = ref(null)
+const tripWeight = trip => trip.indices.reduce((sum, index) => sum + Number(context.points[index].estimatedWeightKg || 0), 0)
+
 
 const editedTrip = computed(() => trips.value[activeTrip.value])
 const assignedIndices = computed(() => new Set(trips.value.flatMap(trip => trip.indices)))
@@ -160,7 +189,7 @@ const scheduled = computed(() => {
     cursor = timeline.endMinutes
     const leg = timeline.legs[0]
     const weightKg = leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0)
-    return { ...leg, no: index + 1, weightKg, acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd }
+    return { ...leg, no: index + 1, weightKg, acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd, targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds }
   })
 })
 const mileage = computed(() => summarizeSingleTripMileage(scheduled.value))
@@ -203,11 +232,14 @@ function newTrip() {
     timeBegin: '',
     timeEnd: '',
     indices: [],
+    lockedIndices: [],
+    targetLoadKg: '',
     waypoints: []
   }
 }
 
 function addTrip() {
+  balanceUndo.value = balanceResult.value = null
   trips.value.push(newTrip())
   activeTrip.value = trips.value.length - 1
   tripCount.value = trips.value.length
@@ -216,6 +248,7 @@ function addTrip() {
 if (!context.savedPlan) addTrip()
 
 function setTripCount() {
+  balanceUndo.value = balanceResult.value = null
   const count = Number(tripCount.value)
   error.value = ''
   if (!Number.isSafeInteger(count) || count < 1) {
@@ -232,12 +265,21 @@ function setTripCount() {
 }
 
 function removeTrip(index) {
+  balanceUndo.value = balanceResult.value = null
   trips.value.splice(index, 1)
   activeTrip.value = Math.min(index, trips.value.length - 1)
   tripCount.value = trips.value.length
 }
 
+function setPointLocked(index, checked) {
+  balanceResult.value = balanceUndo.value = null
+  const locked = editedTrip.value.lockedIndices
+  if (checked && !locked.includes(index)) locked.push(index)
+  if (!checked && locked.includes(index)) locked.splice(locked.indexOf(index), 1)
+}
+
 function togglePoint(index, checked) {
+  if (editedTrip.value) setPointLocked(index, checked)
   const selection = editedTrip.value?.indices || remainingSelection.value
   if (checked && !selection.includes(index)) selection.push(index)
   if (!checked && selection.includes(index)) selection.splice(selection.indexOf(index), 1)
@@ -276,7 +318,30 @@ async function run(message, work) {
   }
 }
 
+function adjustLoads() {
+  error.value = ''
+  try {
+    const result = balanceTripLoads(trips.value, context.points, context.capacityKg,
+      { mode: balanceMode.value, targetRate: targetRate.value }, context.isViolation)
+    balanceUndo.value = trips.value.map(trip => ({ id: trip.id, indices: [...trip.indices] }))
+    trips.value.forEach((trip, index) => { trip.indices = result.indices[index] })
+    balanceResult.value = result
+    status.value = `装载调整完成，共 ${result.moves.length} 步转移／交换。`
+  } catch (err) { error.value = err.message }
+}
+
+function undoBalance() {
+  if (!balanceUndo.value) return
+  balanceUndo.value.forEach(saved => {
+    const trip = trips.value.find(trip => trip.id === saved.id)
+    if (trip) trip.indices = [...saved.indices]
+  })
+  balanceUndo.value = balanceResult.value = null
+  status.value = '已恢复本次装载调整前的分组。'
+}
+
 function autoAssignLocation() {
+  balanceUndo.value = balanceResult.value = null
   error.value = ''
   status.value = ''
   try {
@@ -289,6 +354,7 @@ function autoAssignLocation() {
 }
 
 function autoAssign() {
+  balanceUndo.value = balanceResult.value = null
   error.value = ''
   status.value = ''
   try {
@@ -314,7 +380,7 @@ function generate() {
     }))
     const result = await context.resolve(inputs, null, signal)
     if (signal.aborted) return
-    routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, timeBegin: trips.value[index].timeBegin, timeEnd: trips.value[index].timeEnd, acceptsInsertions: inputs[index].acceptsInsertions }))
+    routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, timeBegin: trips.value[index].timeBegin, timeEnd: trips.value[index].timeEnd, targetLoadKg: trips.value[index].targetLoadKg, lockedFacilityIds: trips.value[index].lockedIndices.map(i => context.points[i].facilityId), acceptsInsertions: inputs[index].acceptsInsertions }))
     queue.value = context.points.map((_, index) => index).filter(index => !assignedIndices.value.has(index))
     history.value = []
     status.value = `已生成 ${routes.value.length} 趟。`

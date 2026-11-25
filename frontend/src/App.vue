@@ -3912,6 +3912,8 @@ function openSavedAssignedTripPlanning() {
       acceptsInsertions: route.routeJson?.acceptsInsertions !== false,
       timeBegin: route.routeJson?.timeBegin,
       timeEnd: route.routeJson?.timeEnd,
+      targetLoadKg: route.routeJson?.targetLoadKg,
+      lockedFacilityIds: route.routeJson?.lockedFacilityIds,
       points: route.points.map(point => ({ ...point.pointJson, ...point })),
       segments: route.segments
     })),
