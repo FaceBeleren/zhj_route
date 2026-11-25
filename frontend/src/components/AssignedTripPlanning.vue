@@ -40,6 +40,7 @@
       <ul v-if="allocationPending.length" class="insertion-queue">
         <li v-for="item in allocationPending" :key="item.index">{{ pointName(context.points[item.index]) }}：{{ item.reason }}</li>
       </ul>
+      <TripGroupingPlot :trips="trips" :points="context.points" :capacity-kg="context.capacityKg" :mode="balanceMode" :target-rate="targetRate" :moves="balanceResult?.moves || []" />
       <div class="route-display-toggle trip-tabs">
         <button v-for="(trip, index) in trips" :key="trip.id" type="button" :disabled="busy"
           :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点 · {{ formatKg(tripWeight(trip)) }}</button>
@@ -141,6 +142,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
+import TripGroupingPlot from './TripGroupingPlot.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { singleTripTimeline } from '../singleTripTimeWindow.js'
 import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
