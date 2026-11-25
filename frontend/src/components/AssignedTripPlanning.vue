@@ -21,13 +21,14 @@
       <fieldset :disabled="busy">
         <legend>装载调整（点击按钮才执行）</legend>
         <div class="trip-actions">
+          <label>调整偏好 <select v-model="balancePreference"><option value="GEO">地理集中优先</option><option value="LOAD">装载优先</option></select></label>
           <label>模式 <select v-model="balanceMode"><option value="FRONT">前趟优先满载</option><option value="AVERAGE">平均装载</option><option value="CUSTOM">自定义每趟目标</option></select></label>
           <label v-if="balanceMode !== 'CUSTOM'">目标装载率 <input v-model.number="targetRate" type="number" min="1" max="100" /> %</label>
           <span>额定载重 {{ formatWeight(context.capacityKg) }}</span>
           <button type="button" :disabled="trips.length < 2" @click="adjustLoads">按装载目标调整</button>
           <button type="button" class="secondary" :disabled="!balanceUndo" @click="undoBalance">撤销本次调整</button>
         </div>
-        <p class="muted">先完成时间与位置分组，再点击调整。仅移动已分组且未锁定的点；检查时间与额定载重，优先转移边界点，支持单点、相邻两点及点位交换。手动勾选的点默认锁定，可在列表解锁。待分配点不参与。</p>
+        <p class="muted">先完成时间与位置分组，再点击调整。仅移动已分组且未锁定的点；检查时间与额定载重，地理集中优先时，仅允许邻近边界转移，限制覆盖范围扩张，达到目标上下 5% 后停止；装载优先保留原有调整方式。支持单点、相邻两点及点位交换。手动勾选的点默认锁定，可在列表解锁。待分配点不参与。</p>
         <table v-if="balanceResult"><thead><tr><th>趟次</th><th>调整前</th><th>目标</th><th>调整后</th><th>距目标</th></tr></thead><tbody>
           <tr v-for="(weight, index) in balanceResult.loads" :key="index"><td>第{{ index + 1 }}趟</td><td>{{ formatKg(balanceResult.beforeLoads[index]) }}</td><td>{{ formatKg(balanceResult.targets[index]) }}</td><td>{{ formatKg(weight) }}</td><td>{{ formatKg(weight - balanceResult.targets[index]) }}</td></tr>
         </tbody></table>
@@ -171,6 +172,7 @@ const error = ref('')
 const status = ref('')
 const allocationPending = ref([])
 const balanceMode = ref('FRONT')
+const balancePreference = ref('GEO')
 const targetRate = ref(100)
 const balanceResult = ref(null)
 const balanceUndo = ref(null)
@@ -324,7 +326,7 @@ function adjustLoads() {
   error.value = ''
   try {
     const result = balanceTripLoads(trips.value, context.points, context.capacityKg,
-      { mode: balanceMode.value, targetRate: targetRate.value }, context.isViolation)
+      { mode: balanceMode.value, targetRate: targetRate.value, preference: balancePreference.value }, context.isViolation)
     balanceUndo.value = trips.value.map(trip => ({ id: trip.id, indices: [...trip.indices] }))
     trips.value.forEach((trip, index) => { trip.indices = result.indices[index] })
     balanceResult.value = result

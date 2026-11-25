@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { balanceTripLoads } from '../src/tripLoadBalancing.js'
 const point = (estimatedWeightKg, longitude = 117) => ({ estimatedWeightKg, longitude, latitude: 36 })
 const trip = indices => ({ indices, lockedIndices: [], acceptsInsertions: true })
-const run = (trips, points, mode = 'FRONT', extra = {}) => balanceTripLoads(trips, points, 1000, { mode, targetRate: 100, ...extra }, () => false)
+const run = (trips, points, mode = 'FRONT', extra = {}) => balanceTripLoads(trips, points, 1000, { mode, targetRate: 100, preference: 'LOAD', ...extra }, () => false)
 test('独立执行前不改变初始分组；两趟前满后余与平均模式不同', () => {
   const trips = [trip([0]), trip([1, 2, 3, 4])]
   const points = [point(400), point(400), point(200), point(300), point(300)]
@@ -74,4 +74,23 @@ test('重复收运点保留原趟归属，不参与自动转移', () => {
   const result = run(trips, [point(600), point(400)])
   assert.ok(result.indices[0].includes(0))
   assert.ok(result.indices[1].includes(0))
+})
+
+test('默认地理优先保留西侧远端片区，宁可不凑满重量', () => {
+  const points = [point(400, 117.02), point(100, 117.018), point(100, 117.016),
+    point(300, 116.95), point(300, 116.951), point(400, 117.012)]
+  const trips = [trip([0]), trip([1, 2, 3, 4, 5])]
+  const result = balanceTripLoads(trips, points, 1000, { mode: 'FRONT', targetRate: 100 }, () => false)
+  assert.ok(result.indices[1].includes(3))
+  assert.ok(result.indices[1].includes(4))
+  assert.ok(result.warnings.some(w => w.includes('地理集中优先')))
+  assert.deepEqual(result.indices.flat().sort(), [0, 1, 2, 3, 4, 5])
+})
+test('地理优先允许邻近边界点转移，目标范围内不继续凑重', () => {
+  const points = [point(500, 117), point(300, 117.001), point(200, 117.002), point(600, 117.003)]
+  const result = balanceTripLoads([trip([0]), trip([1, 2, 3])], points, 1000, { mode: 'FRONT', targetRate: 100 }, () => false)
+  assert.ok(result.moves.length > 0)
+  assert.ok(result.loads.every(w => w <= 1000))
+  const settled = balanceTripLoads([trip([0]), trip([1])], [point(960), point(640)], 1000, { mode: 'FRONT', targetRate: 100 }, () => false)
+  assert.equal(settled.moves.length, 0)
 })

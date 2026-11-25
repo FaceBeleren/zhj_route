@@ -4,6 +4,7 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
   const capacity = Number(capacityKg), rate = Number(options.targetRate) / 100
   if (!(capacity > 0) || !Number.isFinite(capacity)) throw new Error('请先设置有效的额定载重。')
   if (!(rate > 0 && rate <= 1)) throw new Error('目标装载率应大于 0 且不超过 100%。')
+  const geographyFirst = options.preference !== 'LOAD'
   const mode = options.mode || 'FRONT'
   if (!['FRONT', 'AVERAGE', 'CUSTOM'].includes(mode)) throw new Error('请选择有效的装载模式。')
   trips.forEach(trip => { if (trip.timeBegin || trip.timeEnd) tripTimeRange(trip) })
@@ -57,6 +58,7 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
   }
   const moves = []
   let limited = false
+  let geographyBlocked = false
   for (let iteration = 0; iteration < 500; iteration++) {
     const baseScore = score(loads), baseOverload = overload(loads)
     const centers = indices.map(items => {
@@ -64,6 +66,28 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
       return coordinates.length ? { longitude: coordinates.reduce((sum, p) => sum + Number(p.longitude), 0) / coordinates.length,
         latitude: coordinates.reduce((sum, p) => sum + Number(p.latitude), 0) / coordinates.length } : null
     })
+    const localScales = indices.map(items => {
+      const valid = items.filter(i => validCoordinate(points[i]))
+      const nearest = valid.map(i => Math.min(...valid.filter(j => j !== i).map(j => distance(points[i], points[j])))).filter(Number.isFinite).sort((a, b) => a - b)
+      return nearest.length ? Math.max(50, nearest[Math.floor(nearest.length / 2)]) : 50
+    })
+    const radii = indices.map((items, i) => Math.max(0, ...items.filter(j => validCoordinate(points[j])).map(j => distance(points[j], centers[i]))))
+    const boundaryCost = (from, to, moving, returning) => {
+      const retained = indices[from].filter(i => !moving.includes(i) && validCoordinate(points[i]))
+      const receiving = indices[to].filter(i => !returning.includes(i) && validCoordinate(points[i]))
+      if (!receiving.length) return null // No geographic basis: let the user seed this trip first.
+      const scale = Math.max(localScales[from], localScales[to])
+      let cost = 0
+      for (const index of moving) {
+        const toDistance = Math.min(...receiving.map(j => distance(points[index], points[j])))
+        const ownDistance = retained.length ? Math.min(...retained.map(j => distance(points[index], points[j]))) : 0
+        const expansion = Math.max(0, distance(points[index], centers[to]) - radii[to])
+        if (toDistance > Math.max(ownDistance * 1.5, scale * 1.5) || expansion > scale * 1.5) return null
+        cost += (toDistance + expansion) / scale
+      }
+      if (moving.length > 1 && distance(points[moving[0]], points[moving[1]]) > scale * 1.5) return null
+      return cost / moving.length
+    }
     let best
     const consider = (from, to, outgoing, incoming = []) => {
       const delta = outgoing.reduce((sum, i) => sum + weight(i), 0) - incoming.reduce((sum, i) => sum + weight(i), 0)
@@ -73,13 +97,23 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
       if (next[to] > capacity + 1e-6 || next[from] > Math.max(capacity, loads[from]) + 1e-6) return
       const nextOverload = overload(next), nextScore = score(next)
       if (nextOverload > baseOverload + 1e-6 || (Math.abs(nextOverload - baseOverload) < 1e-6 && nextScore >= baseScore - 1e-9)) return
+      if (geographyFirst && baseOverload <= 1e-6 && loads.every((v, i) => Math.abs(v - targets[i]) <= capacity * 0.05)) return
+      let boundary = 0
+      if (geographyFirst) {
+        const outward = boundaryCost(from, to, outgoing, incoming)
+        const inward = incoming.length ? boundaryCost(to, from, incoming, outgoing) : 0
+        if (outward == null || inward == null) { geographyBlocked = true; return }
+        boundary = outward + inward
+      }
       const geo = outgoing.reduce((sum, i) => sum + distance(points[i], centers[to]) - distance(points[i], centers[from]), 0)
         + incoming.reduce((sum, i) => sum + distance(points[i], centers[from]) - distance(points[i], centers[to]), 0)
-      // Prefer overload relief, then target improvement, then compact geography.
+      // Geographic mode filters cross-region moves and ranks boundary proximity before load gain.
       const improvement = baseScore - nextScore
-      if (!best || nextOverload < best.overload - 1e-6 || (Math.abs(nextOverload - best.overload) < 1e-6
-          && (improvement > best.improvement + 0.0025 || (Math.abs(improvement - best.improvement) <= 0.0025 && geo < best.geo))))
-        best = { from, to, outgoing, incoming, next, overload: nextOverload, improvement, geo }
+      const betterWithinLoad = geographyFirst
+        ? boundary < (best?.boundary ?? Infinity) - 1e-6 || (Math.abs(boundary - (best?.boundary ?? Infinity)) < 1e-6 && improvement > best.improvement)
+        : improvement > (best?.improvement ?? -Infinity) + 0.0025 || (Math.abs(improvement - (best?.improvement ?? -Infinity)) <= 0.0025 && geo < best.geo)
+      if (!best || nextOverload < best.overload - 1e-6 || (Math.abs(nextOverload - best.overload) < 1e-6 && betterWithinLoad))
+        best = { from, to, outgoing, incoming, next, overload: nextOverload, improvement, geo, boundary }
     }
     for (let from = 0; from < trips.length; from++) {
       for (let to = 0; to < trips.length; to++) {
@@ -110,6 +144,7 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
   if (loads.some((v, i) => Math.abs(v - targets[i]) > capacity * 0.05))
     warnings.push('部分趟次距目标超过额定载重的 5%；点位不可拆分，或受锁定、时间、容量、坐标及局部调整范围限制，请人工核对。')
   if (loads.some(v => v > capacity + 1e-6)) warnings.push('仍有超载趟次，当前可行转移无法完全消除超载。')
+  if (geographyFirst && geographyBlocked) warnings.push('地理集中优先：已拒绝跨区、远端片区及明显扩大覆盖范围的转移；可能保留重量差额或超载，请调整趟次或人工分配。空趟需要先分配种子点。')
   if (limited) warnings.push('达到本次 500 步调整上限，可再次调整或人工核对。')
   return { indices, beforeLoads, loads, targets, moves, warnings }
 }
