@@ -42,9 +42,7 @@ test('生成结果提供单趟入口，现有调序页可直接打开指定趟�
       segments: Array.from({ length: 3 }, () => ({ distance: 100, durationMinutes: 2 })) }))
     const html = await renderToString(createSSRApp(component, { context: { initialRoutes: routes, savedPlan: { id: 1 }, points: [], startMinutes: 240, capacityKg: 1000, options: {}, isViolation: () => false } }))
     assert.ok(html.includes('单独查看'))
-    assert.ok(html.includes('调整点位顺序'))
-    assert.ok(html.includes('全量调序'))
-    assert.ok(html.includes('2-opt／全排列'))
+    assert.ok(html.includes('调整路线'))
     const { default: editor } = await server.ssrLoadModule('/src/components/ManualRouteTest.vue')
     const editHtml = await renderToString(createSSRApp(editor, { result: { routes }, options: {}, initialRouteNo: 2,
       initialAdjustmentMode: 'selected', initialSelectAll: true, title: '趟次分组方案' }))

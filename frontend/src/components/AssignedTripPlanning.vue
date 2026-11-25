@@ -129,9 +129,7 @@
             <button type="button" class="secondary" :disabled="busy || index === 0" @click="moveTrip(index, -1)">上移</button>
             <button type="button" class="secondary" :disabled="busy || index === routes.length - 1" @click="moveTrip(index, 1)">下移</button>
             <button type="button" class="secondary" :disabled="busy" @click="resultTripId = routes[index].id">单独查看</button>
-            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'manual')">调整点位顺序</button>
-            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'selected')">全量调序</button>
-            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'twoOpt')">2-opt／全排列</button>
+            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index)">调整路线</button>
             <small v-if="routes[index].timeBegin" class="muted">分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
             <small v-if="!routes[index].acceptsInsertions" class="muted">本趟不接收待分配点</small>
             <small v-if="leg.weightKg > context.capacityKg + 1e-6" class="warning">超过额定载重</small>
@@ -452,7 +450,7 @@ function moveTrip(index, delta) {
   status.value = ''
 }
 
-function openTripEditor(index, mode) {
+function openTripEditor(index, mode = 'manual') {
   const payload = buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value)
   tripEditor.value = { routeNo: index + 1, mode, baseline: routes.value,
     result: JSON.parse(JSON.stringify({ ...payload.summary, routes: payload.routes, planningStrategy: 'ASSIGNED_TRIPS' })) }
