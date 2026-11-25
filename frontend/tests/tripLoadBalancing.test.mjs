@@ -105,3 +105,12 @@ test('装载调整不能把5点以后可收的点从第一趟移到第二趟', (
     assert.ok(!result.indices[1].includes(0))
   }
 })
+
+test('装载调整不能把结束时刻才允许收运的点移入前趟', () => {
+  const trips = [{ ...trip([0]), timeBegin: '04:00', timeEnd: '07:00' }, { ...trip([1, 2]), timeBegin: '08:00', timeEnd: '11:00' }]
+  const points = [point(400), { ...point(600), allowTimeBegin: '07:00' }, point(600)]
+  const result = balanceTripLoads(trips, points, 1000, { mode: 'FRONT', targetRate: 100, preference: 'LOAD' },
+    (p, minute) => Boolean(p.allowTimeBegin) && minute % 1440 < 420)
+  assert.ok(result.indices[1].includes(1))
+  assert.ok(!result.indices[0].includes(1))
+})

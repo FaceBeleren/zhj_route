@@ -115,3 +115,28 @@ test('位置分组即使更靠近晚趟也保留最早可收趟次', () => {
   const result = assignPointsByTripLocation([trip('04:00', '07:00', [0]), trip('08:00', '11:00', [1])], points, check)
   assert.deepEqual(result.indices, [[0, 2], [1]])
 })
+
+test('趟次左闭右开：7点才允许的点不能进入4至7点趟次', () => {
+  const trips = [trip('04:00', '07:00'), trip('08:00', '11:00')]
+  const points = [{ ...geo(117), allowTimeBegin: '07:00' }]
+  const check = (p, minute) => minute % 1440 < 420
+  assert.deepEqual(assignPointsByTripTime(trips, points, check).indices, [[], [0]])
+  assert.deepEqual(assignPointsByTripLocation(trips, points, check).indices, [[], [0]])
+})
+test('允许趟次开始时收运，作业可恰好结束但不能超过结束时间', () => {
+  const points = [
+    { allowTimeBegin: '04:00', operationDurationMinutes: 1 },
+    { allowTimeBegin: '06:50', operationDurationMinutes: 10 },
+    { allowTimeBegin: '06:51', operationDurationMinutes: 10 },
+    { allowTimeBegin: '07:00', operationDurationMinutes: 0 }
+  ]
+  const check = (p, minute) => { const [h, m] = p.allowTimeBegin.split(':').map(Number); return minute % 1440 < h * 60 + m }
+  const result = assignPointsByTripTime([trip('04:00', '07:00')], points, check)
+  assert.deepEqual(result.indices, [[0, 1]])
+  assert.deepEqual(result.pending.map(p => p.index), [2, 3])
+})
+test('跨午夜结束时刻同样不接收新作业', () => {
+  const points = [{ allowTimeBegin: '02:00', allowTimeEnd: '03:00' }]
+  const result = assignPointsByTripTime([trip('23:00', '02:00')], points, violation)
+  assert.deepEqual(result.indices, [[]])
+})

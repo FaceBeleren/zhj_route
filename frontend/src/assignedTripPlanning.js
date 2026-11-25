@@ -114,9 +114,11 @@ export function assignPointsByTripTime(trips, points, isViolation) {
     const duration = Math.max(0, Math.ceil(Number(point.operationDurationMinutes) || 0))
     const candidates = ranges.map((range, tripIndex) => {
       let overlap = 0, run = 0
-      for (let minute = range.start; minute <= range.end; minute++) {
+      // Trip interval is [start, end): service must start before end.
+      for (let minute = range.start; minute < range.end; minute++) {
         run = isViolation(point, minute) ? 0 : run + 1
-        if (run >= duration + 1) overlap++
+        // A positive-duration operation may finish exactly at end, but may not start there.
+        if (run >= Math.max(1, duration) && (duration === 0 || !isViolation(point, minute + 1))) overlap++
       }
       return { tripIndex, overlap }
     }).filter(candidate => candidate.overlap > 0 && trips[candidate.tripIndex].acceptsInsertions !== false)
