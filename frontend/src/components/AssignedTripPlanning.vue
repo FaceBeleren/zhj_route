@@ -14,7 +14,7 @@
         <button type="button" class="secondary" :disabled="busy" @click="setTripCount">设置趟数</button>
         <button type="button" class="secondary" :disabled="busy" @click="addTrip">增加一趟</button>
       </div>
-      <p class="muted">逐趟填写起止时间后自动分配。受时间限制的点优先归入趟次顺序中最早可收的一趟，后续位置分组及装载调整也遵守此规则。重新点击时间分配会校正未锁定受限点的归属；保留锁定点及重复收运点，无时间限制的点留待位置分组。趟次包含开始、不包含结束时刻；作业可恰好收完但不能在结束时刻开始。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
+      <p class="muted">逐趟填写起止时间后自动分配。受时间限制的点优先归入趟次顺序中最早可收的一趟，后续位置分组及装载调整也遵守此规则。时间分配后的点默认锁定本趟，直到手动取消。重新点击时间分配会校正未锁定受限点的归属并重新锁定；保留锁定点及重复收运点，无时间限制的点留待位置分组。趟次包含开始、不包含结束时刻；作业可恰好收完但不能在结束时刻开始。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssign">按时间自动分配</button>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssignLocation">按位置分配剩余点</button>
       <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。初始分组不计算道路里程，也不限制载重；可随后点击装载调整按钮。</p>
@@ -28,7 +28,7 @@
           <button type="button" :disabled="trips.length < 2" @click="adjustLoads">按装载目标调整</button>
           <button type="button" class="secondary" :disabled="!balanceUndo" @click="undoBalance">撤销本次调整</button>
         </div>
-        <p class="muted">先完成时间与位置分组，再点击调整。仅移动已分组且未锁定的点；检查时间与额定载重，地理集中优先时，仅允许邻近边界转移，限制覆盖范围扩张，达到目标上下 5% 后停止；装载优先保留原有调整方式。支持单点、相邻两点及点位交换。手动勾选的点默认锁定，可在列表解锁。待分配点不参与。</p>
+        <p class="muted">先完成时间与位置分组，再点击调整。仅移动已分组且未锁定的点；检查时间与额定载重，地理集中优先时，仅允许邻近边界转移，限制覆盖范围扩张，达到目标上下 5% 后停止；装载优先保留原有调整方式。支持单点、相邻两点及点位交换。手动勾选及时间自动分配的点默认锁定，可在列表解锁。待分配点不参与。</p>
         <table v-if="balanceResult"><thead><tr><th>趟次</th><th>调整前</th><th>目标</th><th>调整后</th><th>距目标</th></tr></thead><tbody>
           <tr v-for="(weight, index) in balanceResult.loads" :key="index"><td>第{{ index + 1 }}趟</td><td>{{ formatKg(balanceResult.beforeLoads[index]) }}</td><td>{{ formatKg(balanceResult.targets[index]) }}</td><td>{{ formatKg(weight) }}</td><td>{{ formatKg(weight - balanceResult.targets[index]) }}</td></tr>
         </tbody></table>
@@ -385,10 +385,15 @@ function autoAssign() {
   status.value = ''
   try {
     const result = assignPointsByTripTime(trips.value, context.points, context.isViolation)
-    trips.value.forEach((trip, index) => { trip.indices = result.indices[index] })
+    trips.value.forEach((trip, index) => {
+      trip.indices = result.indices[index]
+      const timeAssigned = trip.indices.filter(i => ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd']
+        .some(key => context.points[i][key]))
+      trip.lockedIndices = [...new Set([...trip.lockedIndices, ...timeAssigned])].filter(i => trip.indices.includes(i))
+    })
     remainingSelection.value = remainingSelection.value.filter(index => !result.indices.flat().includes(index))
     allocationPending.value = result.pending
-    status.value = `本次自动分配 ${result.assignedCount} 点；各趟现有 ${result.indices.map((items, index) => `第${index + 1}趟 ${items.length} 点`).join('、')}；待安排 ${result.pending.length} 点。`
+    status.value = `本次自动分配 ${result.assignedCount} 点；各趟现有 ${result.indices.map((items, index) => `第${index + 1}趟 ${items.length} 点`).join('、')}；待安排 ${result.pending.length} 点。时间分配点已锁定本趟，可手动取消锁定。`
   } catch (err) { error.value = err.message }
 }
 
