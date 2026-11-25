@@ -3873,7 +3873,7 @@ function openAssignedTripPlanning() {
   }
   const parking = anchors.filter(anchor => anchor.key.startsWith('parking:'))
   const selectedParking = parking.find(anchor => String(anchor.facilityId) === String(options.startFacilityId))
-  const defaultStartKey = selectedParking?.key || parking[0]?.key || defaultAnchor('start', null, false)
+  const defaultStartKey = defaultAnchor('start', selectedParking || parking[0], false)
   const preferredEnd = selectedEndCandidateAnchors()[0]
   const defaultEndKey = defaultAnchor('end', anchors.find(anchor => anchor.key === preferredEnd?.key)
     || anchors.find(anchor => anchor.unload), true)
