@@ -84,3 +84,20 @@ test('time budget is reported and cancellation of baseline request propagates', 
   f.args.resolveRoad = async (_points, _options, signal) => { assert.equal(signal, controller.signal); controller.abort(); throw new DOMException('cancel', 'AbortError') }
   await assert.rejects(optimizeTwoOpt({ ...f.args, signal: controller.signal }), e => e.name === 'AbortError')
 })
+
+
+test('指定趟次方案直接进入2-opt时传递额定及最大载重', async () => {
+  const { buildAssignedTripSavePayload } = await import('../src/assignedTripPlanning.js')
+  const f = fixture()
+  const route = f.draft.routes[0]
+  const payload = buildAssignedTripSavePayload([{ no: 1, acceptsInsertions: true, points: route.points,
+    pointCount: 4, weightKg: 4, distance: 100, durationMinutes: 5, violationCount: 0,
+    segments: route.points.slice(1).map(() => ({ distance: 20, durationMinutes: 1 })) }],
+    { capacityKg: 100, options: {}, points: [] }, [], [])
+  assert.equal(payload.routes[0].ratedCapacityKg, 100)
+  assert.equal(payload.routes[0].maxCapacityKg, 100)
+  const draft = createManualDraft({ routes: payload.routes })
+  const result = await optimizeTwoOpt({ ...f.args, draft })
+  assert.ok(result.accepted > 0)
+  assert.equal(result.candidate.routes[0].maxCapacityKg, 100)
+})

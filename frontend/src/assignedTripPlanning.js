@@ -19,6 +19,7 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
     pointCount: leg.pointCount,
     estimatedWeightKg: leg.weightKg,
     ratedCapacityKg: context.capacityKg,
+    maxCapacityKg: context.capacityKg,
     loadRate: context.capacityKg > 0 ? leg.weightKg / context.capacityKg : null,
     vehicleId: context.vehicle?.vehicleId,
     vehicleName: context.vehicle?.vehicleName,
