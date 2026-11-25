@@ -202,3 +202,22 @@ export function assignPointsByTripLocation(trips, points, isViolation) {
   candidates.filter(item => !finalAssigned.has(item.index)).forEach(item => pending.push({ index: item.index, reason: '没有可用的地理分组中心' }))
   return { indices, pending, assignedCount: candidates.filter(item => finalAssigned.has(item.index)).length }
 }
+
+
+export function applyAssignedTripOrderResult(routes, result) {
+  if (result.routes?.length !== routes.length) throw new Error('调序不能增加或删除趟次。')
+  const identity = p => JSON.stringify([String(p.facilityId), p.role, Number(p.longitude), Number(p.latitude)])
+  return routes.map((original, index) => {
+    const edited = result.routes[index]
+    const before = original.points, after = edited.points
+    if (!after?.length || identity(before[0]) !== identity(after[0]) || identity(before.at(-1)) !== identity(after.at(-1))
+      || JSON.stringify(before.map(identity).sort()) !== JSON.stringify(after.map(identity).sort()))
+      throw new Error('只能调整趟内顺序，不能改变起终点或点位归属。')
+    const anchors = list => list.flatMap((p, i) => p.weightSource === 'ANCHOR' || ['START', 'END', 'VIA'].includes(p.role) ? [[i, identity(p)]] : [])
+    if (JSON.stringify(anchors(before)) !== JSON.stringify(anchors(after))) throw new Error('固定途经锚点不能移动。')
+    const segments = edited.roadSegments || edited.segments
+    if (segments?.length !== after.length - 1) throw new Error('调整后的道路分段不完整。')
+    return { ...original, points: after.map(({ manualToken, comparisonSelected, comparisonArrivalTime, comparisonDepartureTime, ...p }) => p),
+      segments, roadSegments: segments, distance: edited.distance, durationMinutes: edited.durationMinutes }
+  })
+}

@@ -30,3 +30,26 @@ test('分组预览显示地图和目标，不绘制路线并排除无效坐标',
     assert.ok(!html.includes('缺坐标点'))
   } finally { await server.close() }
 })
+
+
+test('生成结果提供单趟入口，现有调序页可直接打开指定趟并全选', async () => {
+  const server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), server: { middlewareMode: true }, appType: 'custom' })
+  try {
+    const { default: component } = await server.ssrLoadModule('/src/components/AssignedTripPlanning.vue')
+    const point = (facilityId, role) => ({ facilityId, facilityName: `点${facilityId}`, role, longitude: 117 + facilityId / 1000, latitude: 36, operationDurationMinutes: 1 })
+    const routes = [1, 2].map((id, index) => ({ id, routeNo: id, tripNo: id,
+      points: [point(index * 4, 'START'), point(index * 4 + 1, 'MIDDLE'), point(index * 4 + 2, 'MIDDLE'), point(index * 4 + 3, 'END')],
+      segments: Array.from({ length: 3 }, () => ({ distance: 100, durationMinutes: 2 })) }))
+    const html = await renderToString(createSSRApp(component, { context: { initialRoutes: routes, savedPlan: { id: 1 }, points: [], startMinutes: 240, capacityKg: 1000, options: {}, isViolation: () => false } }))
+    assert.ok(html.includes('单独查看'))
+    assert.ok(html.includes('调整点位顺序'))
+    assert.ok(html.includes('全量调序'))
+    assert.ok(html.includes('2-opt／全排列'))
+    const { default: editor } = await server.ssrLoadModule('/src/components/ManualRouteTest.vue')
+    const editHtml = await renderToString(createSSRApp(editor, { result: { routes }, options: {}, initialRouteNo: 2,
+      initialAdjustmentMode: 'selected', initialSelectAll: true, title: '趟次分组方案' }))
+    assert.ok(editHtml.includes('已选2点'))
+    assert.ok(editHtml.includes('点5、点6'))
+    assert.ok(!editHtml.includes('点1、点2'))
+  } finally { await server.close() }
+})

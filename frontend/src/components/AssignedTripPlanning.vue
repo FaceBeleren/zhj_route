@@ -118,12 +118,20 @@
       </div>
       <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。配置时间仅用于点位归属；下方预计行程仍按整体出发时间连续计算。</p>
       <p v-if="disconnectedTrips.length" class="warning">第{{ disconnectedTrips.join('、') }}趟的起点与上一趟终点不同，趟间接驳道路未计入总里程。</p>
+      <div class="trip-actions trip-tabs">
+        <button type="button" class="secondary" :class="{ active: resultTripId === null }" @click="resultTripId = null">全部趟次</button>
+        <button v-for="(route, index) in routes" :key="route.id" type="button" class="secondary" :class="{ active: resultTripId === route.id }" @click="resultTripId = route.id">第{{ index + 1 }}趟</button>
+      </div>
       <div class="trip-summary">
-        <article v-for="(leg, index) in scheduled" :key="routes[index].id" class="multi-route-card">
+        <article v-for="(leg, index) in scheduled" v-show="resultTripId === null || resultTripId === routes[index].id" :key="routes[index].id" class="multi-route-card">
           <div class="trip-actions">
             <strong>第{{ index + 1 }}趟 · {{ leg.pointCount }}点 · {{ formatKg(leg.weightKg) }} · {{ formatKm(leg.distance) }} · {{ leg.startTime }}—{{ leg.endTime }}</strong>
             <button type="button" class="secondary" :disabled="busy || index === 0" @click="moveTrip(index, -1)">上移</button>
             <button type="button" class="secondary" :disabled="busy || index === routes.length - 1" @click="moveTrip(index, 1)">下移</button>
+            <button type="button" class="secondary" :disabled="busy" @click="resultTripId = routes[index].id">单独查看</button>
+            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'manual')">调整点位顺序</button>
+            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'selected')">全量调序</button>
+            <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index, 'twoOpt')">2-opt／全排列</button>
             <small v-if="routes[index].timeBegin" class="muted">分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
             <small v-if="!routes[index].acceptsInsertions" class="muted">本趟不接收待分配点</small>
             <small v-if="leg.weightKg > context.capacityKg + 1e-6" class="warning">超过额定载重</small>
@@ -132,21 +140,32 @@
           <p>{{ leg.points.map(pointName).join(' → ') }}</p>
         </article>
       </div>
-      <RouteMapPanel :original-points="[]" :optimized-points="scheduled.flatMap(leg => leg.points)"
-        :route-layers="layers" :playback-choices="playbackChoices" :focus-legend-on-click="true"
-        :show-original="false" optimized-label="全部趟次" />
+      <div v-if="selectedResultLeg" class="trip-point-details"><h3>第{{ selectedResultLeg.no }}趟点位与时间</h3>
+        <table><thead><tr><th>顺序</th><th>点位</th><th>时间限制</th><th>到达</th><th>离开</th><th>校验</th></tr></thead><tbody>
+          <tr v-for="(point, index) in selectedResultLeg.points" :key="index" :class="{ warning: point.timeWindowViolation }"><td>{{ index + 1 }}</td><td>{{ pointName(point) }}</td><td>{{ point.role === 'MIDDLE' ? pointRestrictionLabel(point) : '场站／途经点' }}</td><td>{{ point.arrivalTime }}</td><td>{{ point.departureTime }}</td><td>{{ point.timeWindowViolation ? '超窗' : '—' }}</td></tr>
+        </tbody></table>
+      </div>
+      <RouteMapPanel :key="resultTripId ?? 'all'" :original-points="[]" :optimized-points="displayedLegs.flatMap(leg => leg.points)"
+        :route-layers="displayedLayers" :playback-choices="playbackChoices" :focus-legend-on-click="true"
+        :show-original="false" :optimized-label="selectedResultLeg ? `第${selectedResultLeg.no}趟` : '全部趟次'" />
     </template>
+    <ManualRouteTest v-if="tripEditor" :result="tripEditor.result" :options="context.options" :title="'趟次分组方案'"
+      :initial-route-no="tripEditor.routeNo" :initial-adjustment-mode="tripEditor.mode" :initial-select-all="tripEditor.mode === 'selected'"
+      :apply-result="applyTripEditor" :resolve-road="context.resolveRoad" :resolve-selection="context.resolveSelection"
+      :resolve-exact="context.resolveExact" :build-schedules="context.buildSchedules" :is-violation="context.isViolation"
+      @close="tripEditor = null" @save="saveEditorCopy" />
   </section>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
+import ManualRouteTest from './ManualRouteTest.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
 import TripGroupingPlot from './TripGroupingPlot.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { singleTripTimeline } from '../singleTripTimeWindow.js'
-import { buildAssignedTripSavePayload, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
+import { buildAssignedTripSavePayload, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
 import { balanceTripLoads } from '../tripLoadBalancing.js'
 
@@ -167,6 +186,8 @@ const latitude = ref('')
 const routes = ref(context.initialRoutes || [])
 const queue = ref(context.savedPlan ? context.points.map((_, index) => index) : [])
 const history = ref([])
+const resultTripId = ref(null)
+const tripEditor = ref(null)
 const busy = ref(false)
 const error = ref('')
 const status = ref('')
@@ -208,8 +229,11 @@ const colors = ['#1976d2', '#f97316', '#109b62', '#a855f7', '#a26908']
 const layers = computed(() => scheduled.value.map(leg => ({
   key: routes.value[leg.no - 1].id, label: `第${leg.no}趟`, color: colors[(leg.no - 1) % colors.length], points: leg.points, segments: leg.segments
 })))
-const playbackChoices = computed(() => [{ key: 'optimized', label: '全部趟次',
-  paths: scheduled.value.flatMap(leg => leg.segments.map(segment => segment.path).filter(path => path?.length >= 2)) }])
+const selectedResultLeg = computed(() => resultTripId.value == null ? null : scheduled.value[routes.value.findIndex(route => route.id === resultTripId.value)])
+const displayedLegs = computed(() => selectedResultLeg.value ? [selectedResultLeg.value] : scheduled.value)
+const displayedLayers = computed(() => resultTripId.value == null ? layers.value : layers.value.filter(layer => layer.key === resultTripId.value))
+const playbackChoices = computed(() => [{ key: 'optimized', label: selectedResultLeg.value ? `第${selectedResultLeg.value.no}趟` : '全部趟次',
+  paths: displayedLegs.value.flatMap(leg => leg.segments.map(segment => segment.path).filter(path => path?.length >= 2)) }])
 
 function pointName(point) {
   return String(point.facilityName || point.facilityId || '未命名点位')
@@ -428,7 +452,30 @@ function moveTrip(index, delta) {
   status.value = ''
 }
 
+function openTripEditor(index, mode) {
+  const payload = buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value)
+  tripEditor.value = { routeNo: index + 1, mode, baseline: routes.value,
+    result: JSON.parse(JSON.stringify({ ...payload.summary, routes: payload.routes, planningStrategy: 'ASSIGNED_TRIPS' })) }
+}
+
+async function applyTripEditor(result, conflicts) {
+  if (!tripEditor.value || tripEditor.value.baseline !== routes.value) throw new Error('原趟次方案已变化，请重新打开调整窗口。')
+  routes.value = applyAssignedTripOrderResult(routes.value, result)
+  history.value = []
+  status.value = `已应用趟内调序，道路、里程及时间已更新；所校验时间窗冲突 ${conflicts} 次。确认保存后写入方案库。`
+}
+
+function saveEditorCopy(payload) {
+  // Preserve assigned-trip metadata and pending points when saving from the shared editor.
+  if (!tripEditor.value || tripEditor.value.baseline !== routes.value) throw new Error('原趟次方案已变化，请重新打开调整窗口。')
+  routes.value = applyAssignedTripOrderResult(routes.value, { routes: payload.routes })
+  history.value = []
+  tripEditor.value = null
+  save()
+}
+
 function editConfiguration() {
+  resultTripId.value = null
   routes.value = []
   history.value = []
   status.value = ''
@@ -455,4 +502,6 @@ fieldset { min-width: 0; border: 1px solid #dce7f1; border-radius: 6px; }
 .trip-summary { display: grid; gap: 8px; margin-bottom: 12px; }
 .trip-summary .multi-route-card { text-align: left; }
 .trip-summary p { margin: 6px 0 0; }
+.trip-point-details { overflow: auto; max-height: 420px; margin-bottom: 12px; }
+.trip-point-details table { width: 100%; }
 </style>

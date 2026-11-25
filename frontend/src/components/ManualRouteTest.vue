@@ -113,7 +113,7 @@ import { optimizeTwoOpt } from '../twoOptAdjustment.js'
 import { adjustablePoint, adjustSelectedOnce } from '../selectedPointAdjustment.js'
 import { exactOrderUnavailableReason, exactSegmentLimit, optimizeExactRoute } from '../exactRouteAdjustment.js'
 
-const props = defineProps({ singleTripMode: { type: Boolean, default: false }, result: Object, options: Object, saveContext: Object, applyResult: Function, baseStage: { type: Boolean, default: false }, scheduleDays: { type: Array, default: () => [] }, title: String, initialRouteNo: Number, resolveRoad: Function, resolveSelection: Function, resolveExact: Function, buildSchedules: Function, isViolation: Function })
+const props = defineProps({ initialAdjustmentMode: { type: String, default: 'manual' }, initialSelectAll: { type: Boolean, default: false }, singleTripMode: { type: Boolean, default: false }, result: Object, options: Object, saveContext: Object, applyResult: Function, baseStage: { type: Boolean, default: false }, scheduleDays: { type: Array, default: () => [] }, title: String, initialRouteNo: Number, resolveRoad: Function, resolveSelection: Function, resolveExact: Function, buildSchedules: Function, isViolation: Function })
 const emit = defineEmits(['close', 'save'])
 const original = createManualDraft(props.result)
 const draft = ref(createManualDraft(props.result))
@@ -121,7 +121,7 @@ const tripIndex = ref(Math.max(0, draft.value.routes.findIndex(route => Number(r
 const busy = ref(false), progress = ref(''), error = ref(''), comparison = ref(null), scenarioIndex = ref(0), calculationId = ref(0)
 let requestId = 0
 const twoOptMinutes = ref(5)
-const adjustmentMode = ref('manual'), selectedTokens = ref(new Set()), autoRunning = ref(false), autoCandidate = ref(null), autoProgress = ref(null), autoMessage = ref(''), selectedComparison = ref(false), autoElapsed = ref(0)
+const adjustmentMode = ref(props.initialAdjustmentMode), selectedTokens = ref(new Set()), autoRunning = ref(false), autoCandidate = ref(null), autoProgress = ref(null), autoMessage = ref(''), selectedComparison = ref(false), autoElapsed = ref(0)
 const segmentEndIndex = ref(null), segmentSize = ref(5)
 const isExactMode = computed(() => ['exact', 'exactSegment'].includes(adjustmentMode.value))
 const exactTrip = computed(() => draft.value.routes[tripIndex.value])
@@ -154,6 +154,7 @@ let autoController = null, autoTimer = null
 const selectedNames = computed(() => draft.value.routes.flatMap(route => route.points).filter(point => selectedTokens.value.has(point.manualToken)).map(point => point.facilityName || point.facilityId))
 function toggleSelected(token) { const next = new Set(selectedTokens.value); next.has(token) ? next.delete(token) : next.add(token); selectedTokens.value = next }
 function selectTripPoints() { selectedTokens.value = new Set([...selectedTokens.value, ...draft.value.routes[tripIndex.value].points.slice(1,-1).filter(adjustablePoint).map(point => point.manualToken)]) }
+if (props.initialSelectAll) selectTripPoints()
 function clearAutoResult() {
   autoCandidate.value = null
   autoMessage.value = ''

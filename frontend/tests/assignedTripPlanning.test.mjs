@@ -140,3 +140,42 @@ test('跨午夜结束时刻同样不接收新作业', () => {
   const result = assignPointsByTripTime([trip('23:00', '02:00')], points, violation)
   assert.deepEqual(result.indices, [[]])
 })
+
+
+import { applyAssignedTripOrderResult } from '../src/assignedTripPlanning.js'
+import { singleTripTimeline } from '../src/singleTripTimeWindow.js'
+test('调序回写保持趟次配置与归属，使用新道路，更新后续趟次时间并可保存', () => {
+  const point = (facilityId, role) => ({ facilityId, role, longitude: 117 + facilityId / 1000, latitude: 36, operationDurationMinutes: 1 })
+  const points = [point(1, 'START'), point(2, 'MIDDLE'), point(3, 'MIDDLE'), point(4, 'END')]
+  const oldRoad = points.slice(1).map(() => ({ distance: 100, durationMinutes: 2 }))
+  const original = [{ id: 10, timeBegin: '04:00', timeEnd: '07:00', acceptsInsertions: false,
+    lockedFacilityIds: [2], targetLoadKg: 800, points, segments: oldRoad },
+    { id: 20, points: [point(4, 'START'), point(5, 'END')], segments: [{ distance: 20, durationMinutes: 1 }] }]
+  const reordered = [points[0], points[2], points[1], points[3]]
+  const newRoad = oldRoad.map(segment => ({ ...segment, distance: 200, durationMinutes: 5 }))
+  const result = applyAssignedTripOrderResult(original, { routes: [{ points: reordered, roadSegments: newRoad, distance: 600, durationMinutes: 19 }, original[1]] })
+  assert.deepEqual(result[0].points.map(p => p.facilityId), [1, 3, 2, 4])
+  assert.deepEqual(original[0].points.map(p => p.facilityId), [1, 2, 3, 4])
+  assert.equal(result[0].id, 10)
+  assert.equal(result[0].acceptsInsertions, false)
+  assert.deepEqual(result[0].lockedFacilityIds, [2])
+  assert.equal(result[0].timeBegin, '04:00')
+  assert.equal(result[0].targetLoadKg, 800)
+  const timeline = singleTripTimeline(result[0], {}, 240, () => false, undefined, false)
+  const next = singleTripTimeline(result[1], {}, timeline.endMinutes, () => false, undefined, false)
+  assert.equal(timeline.endMinutes, 259)
+  assert.equal(next.legs[0].points[0].arrivalMinutes, 259)
+  const payload = buildAssignedTripSavePayload([{ ...timeline.legs[0], no: 1, weightKg: 0, timeBegin: result[0].timeBegin, lockedFacilityIds: result[0].lockedFacilityIds }], { points: [], options: {}, capacityKg: 1000 }, [], [])
+  assert.deepEqual(payload.routes[0].points.map(p => p.facilityId), [1, 3, 2, 4])
+  assert.equal(payload.routes[0].roadDistance, 600)
+})
+test('调序回写拒绝跨趟换点、移动场站、丢失道路或移动固定途经点', () => {
+  const p = id => ({ facilityId: id, role: 'MIDDLE', longitude: 117, latitude: 36 })
+  const points = [{ ...p(1), role: 'START' }, p(2), { ...p(3), role: 'VIA', weightSource: 'ANCHOR' }, p(4), { ...p(5), role: 'END' }]
+  const original = [{ points, segments: Array(4).fill({ distance: 1, durationMinutes: 1 }) }]
+  const apply = edited => applyAssignedTripOrderResult(original, { routes: [edited] })
+  assert.throws(() => apply({ points: [points[0], p(6), ...points.slice(2)], segments: original[0].segments }), /归属/)
+  assert.throws(() => apply({ points: [...points].reverse(), segments: original[0].segments }), /起终点/)
+  assert.throws(() => apply({ points, segments: [] }), /道路/)
+  assert.throws(() => apply({ points: [points[0], points[2], points[1], points[3], points[4]], segments: original[0].segments }), /锚点/)
+})

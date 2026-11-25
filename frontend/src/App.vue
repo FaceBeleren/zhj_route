@@ -3888,6 +3888,10 @@ function openAssignedTripPlanning() {
     capacityKg: Number(options.ratedCapacityKg),
     startMinutes: parseClockMinutes(options.plannedStartTime),
     isViolation: arrivalViolatesTimeWindow,
+    resolveRoad: resolveManualTestRoad,
+    resolveSelection: resolveSelectedPointsOnce,
+    resolveExact: resolveExactRouteOrder,
+    buildSchedules: buildRouteSchedules,
     resolve: assignedTripResolver(options)
   }
 }
@@ -3923,6 +3927,10 @@ function openSavedAssignedTripPlanning() {
     capacityKg: Number(options.ratedCapacityKg),
     startMinutes: parseClockMinutes(options.plannedStartTime),
     isViolation: arrivalViolatesTimeWindow,
+    resolveRoad: resolveManualTestRoad,
+    resolveSelection: resolveSelectedPointsOnce,
+    resolveExact: resolveExactRouteOrder,
+    buildSchedules: buildRouteSchedules,
     resolve: assignedTripResolver(options)
   }
 }
