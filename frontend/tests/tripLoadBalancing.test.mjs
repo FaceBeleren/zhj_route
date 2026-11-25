@@ -94,3 +94,14 @@ test('地理优先允许邻近边界点转移，目标范围内不继续凑重',
   const settled = balanceTripLoads([trip([0]), trip([1])], [point(960), point(640)], 1000, { mode: 'FRONT', targetRate: 100 }, () => false)
   assert.equal(settled.moves.length, 0)
 })
+
+test('装载调整不能把5点以后可收的点从第一趟移到第二趟', () => {
+  const points = [{ ...point(600), allowTimeBegin: '05:00' }, point(600), point(400)]
+  const trips = [{ ...trip([0, 1]), timeBegin: '04:00', timeEnd: '07:00' }, { ...trip([2]), timeBegin: '08:00', timeEnd: '11:00' }]
+  for (const preference of ['GEO', 'LOAD']) {
+    const result = balanceTripLoads(trips, points, 1000, { mode: 'AVERAGE', targetRate: 100, preference },
+      (p, minute) => Boolean(p.allowTimeBegin) && minute % 1440 < 300)
+    assert.ok(result.indices[0].includes(0))
+    assert.ok(!result.indices[1].includes(0))
+  }
+})

@@ -86,7 +86,16 @@ export function pointRestrictionLabel(point) {
 // Only classify by time overlap; road travel and route feasibility remain separate.
 export function assignPointsByTripTime(trips, points, isViolation) {
   const ranges = trips.map(tripTimeRange)
-  const indices = trips.map(trip => [...trip.indices])
+  const originalTrip = new Map()
+  const occurrences = new Map()
+  trips.forEach((trip, tripIndex) => trip.indices.forEach(index => {
+    originalTrip.set(index, tripIndex)
+    occurrences.set(index, (occurrences.get(index) || 0) + 1)
+  }))
+  const restricted = point => ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].some(key => point[key])
+  // Re-evaluate automatically assigned restricted points; preserve locks and repeated collections.
+  const indices = trips.map(trip => trip.indices.filter(index => !restricted(points[index])
+    || (trip.lockedIndices || []).includes(index) || occurrences.get(index) > 1))
   const assigned = new Set(indices.flat())
   const pending = []
   let assignedCount = 0
@@ -110,10 +119,10 @@ export function assignPointsByTripTime(trips, points, isViolation) {
         if (run >= duration + 1) overlap++
       }
       return { tripIndex, overlap }
-    }).filter(candidate => candidate.overlap > 0)
-    candidates.sort((a, b) => b.overlap - a.overlap || indices[a.tripIndex].length - indices[b.tripIndex].length || a.tripIndex - b.tripIndex)
+    }).filter(candidate => candidate.overlap > 0 && trips[candidate.tripIndex].acceptsInsertions !== false)
+    candidates.sort((a, b) => a.tripIndex - b.tripIndex)
     if (!candidates.length) pending.push({ index, reason: '各趟时间内没有足够的允许收运时间' })
-    else { indices[candidates[0].tripIndex].push(index); assignedCount++ }
+    else { indices[candidates[0].tripIndex].push(index); if (originalTrip.get(index) !== candidates[0].tripIndex) assignedCount++ }
   })
   return { indices, pending, assignedCount }
 }
@@ -144,12 +153,13 @@ export function assignPointsByTripLocation(trips, points, isViolation) {
     if (assigned.has(index)) return
     if (!valid(point)) { pending.push({ index, reason: '缺少有效经纬度' }); return }
     const restricted = ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].some(key => point[key])
-    const choices = trips.flatMap((trip, tripIndex) => {
+    let choices = trips.flatMap((trip, tripIndex) => {
       if (!eligible[tripIndex]) return []
       if (!restricted) return [tripIndex]
       if (!trip.timeBegin || !trip.timeEnd) return []
       return assignPointsByTripTime([{ ...trip, indices: [] }], [point], isViolation).assignedCount ? [tripIndex] : []
     })
+    if (restricted) choices = choices.slice(0, 1)
     if (!choices.length) pending.push({ index, reason: '没有接收待分配点且符合时间限制的趟次' })
     else candidates.push({ index, choices })
   })

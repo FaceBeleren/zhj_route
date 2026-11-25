@@ -46,7 +46,7 @@ test('按允许和禁止时段分配，保留手动点，无限制及无法匹�
     { barredTimeBegin: '05:00', barredTimeEnd: '08:00' },
     { allowTimeBegin: '06:00', allowTimeEnd: '07:00' }
   ]
-  const trips = [trip('05:00', '08:00'), trip('09:00', '12:00', [5])]
+  const trips = [trip('05:00', '08:00'), { ...trip('09:00', '12:00', [5]), lockedIndices: [5] }]
   const result = assignPointsByTripTime(trips, points, violation)
   assert.deepEqual(result.indices, [[0], [5, 1, 4]])
   assert.deepEqual(result.pending.map(item => item.index), [2, 3])
@@ -64,10 +64,10 @@ test('支持跨午夜，按完整作业时长匹配，并拒绝未填及错误�
   assert.throws(() => tripTimeRange(trip('', '10:00')))
   assert.throws(() => tripTimeRange(trip('10:00', '10:00')))
 })
-test('多趟匹配优先最长可用时间，平局优先点少的趟', () => {
-  const points = [{ allowTimeBegin: '06:00', allowTimeEnd: '10:00' }]
-  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00'), trip('08:00', '10:00')], points, violation).indices, [[], [0]])
-  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00', [1]), trip('08:00', '09:00')], points, violation).indices, [[1], [0]])
+test('多趟匹配始终优先最早可收趟次', () => {
+  const points = [{ allowTimeBegin: '06:00', allowTimeEnd: '10:00' }, {}]
+  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00'), trip('08:00', '10:00')], points, violation).indices, [[0], []])
+  assert.deepEqual(assignPointsByTripTime([trip('06:00', '07:00', [1]), trip('08:00', '09:00')], points, violation).indices, [[1, 0], []])
 })
 
 
@@ -96,4 +96,22 @@ test('没有已有点的空趟自动选种子并形成地理分组', () => {
   assert.deepEqual(result.indices, [[0, 1], [2, 3]])
   assert.equal(result.assignedCount, 4)
   assert.deepEqual(result.pending, [])
+})
+
+test('只有允许开始时间的点归最早可收趟，重新分配可校正旧归属且保留锁定', () => {
+  const points = [{ allowTimeBegin: '05:00' }]
+  const check = (p, minute) => minute % 1440 < 300
+  const trips = [trip('04:00', '07:00'), trip('08:00', '11:00', [0])]
+  assert.deepEqual(assignPointsByTripTime(trips, points, check).indices, [[0], []])
+  trips[1].lockedIndices = [0]
+  assert.deepEqual(assignPointsByTripTime(trips, points, check).indices, [[], [0]])
+  trips[1].lockedIndices = []
+  trips[0].acceptsInsertions = false
+  assert.deepEqual(assignPointsByTripTime(trips, points, check).indices, [[], [0]])
+})
+test('位置分组即使更靠近晚趟也保留最早可收趟次', () => {
+  const points = [geo(117), geo(118), { ...geo(118.001), allowTimeBegin: '05:00' }]
+  const check = (p, minute) => Boolean(p.allowTimeBegin) && minute % 1440 < 300
+  const result = assignPointsByTripLocation([trip('04:00', '07:00', [0]), trip('08:00', '11:00', [1])], points, check)
+  assert.deepEqual(result.indices, [[0, 2], [1]])
 })

@@ -36,13 +36,18 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
   const occurrences = new Map()
   indices.flat().forEach(index => occurrences.set(index, (occurrences.get(index) || 0) + 1))
   const movable = (index, from) => !(trips[from].lockedIndices || []).includes(index) && occurrences.get(index) === 1
-  const allowed = new Map([...used].map(index => [index, trips.map(trip => {
-    if (trip.acceptsInsertions === false) return false
+  const allowed = new Map([...used].map(index => {
     const point = points[index]
-    if (!['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].some(key => point[key])) return true
-    if (!trip.timeBegin || !trip.timeEnd) return false
-    return assignPointsByTripTime([{ ...trip, indices: [] }], [point], isViolation).assignedCount > 0
-  })]))
+    const restricted = ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].some(key => point[key])
+    const choices = trips.map(trip => {
+      if (trip.acceptsInsertions === false) return false
+      if (!restricted) return true
+      if (!trip.timeBegin || !trip.timeEnd) return false
+      return assignPointsByTripTime([{ ...trip, indices: [], lockedIndices: [] }], [point], isViolation).assignedCount > 0
+    })
+    const earliest = choices.indexOf(true)
+    return [index, choices.map((possible, tripIndex) => possible && (!restricted || tripIndex === earliest))]
+  }))
   const score = values => values.reduce((sum, value, i) => sum + ((value - targets[i]) / capacity) ** 2 *
     (mode === 'FRONT' ? trips.length - i : 1), 0)
   const overload = values => values.reduce((sum, value) => sum + Math.max(0, value - capacity), 0)
@@ -142,7 +147,7 @@ export function balanceTripLoads(trips, points, capacityKg, options, isViolation
   if (total > trips.length * ceiling && mode !== 'CUSTOM') warnings.push('总重量超过目标装载率对应的总容量。')
   if (mode === 'CUSTOM' && Math.abs(targets.reduce((sum, v) => sum + v, 0) - total) > 1) warnings.push('自定义目标合计与已分组总重量不一致。')
   if (loads.some((v, i) => Math.abs(v - targets[i]) > capacity * 0.05))
-    warnings.push('部分趟次距目标超过额定载重的 5%；点位不可拆分，或受锁定、时间、容量、坐标及局部调整范围限制，请人工核对。')
+    warnings.push('部分趟次距目标超过额定载重的 5%；点位不可拆分，或受锁定、最早可收趟次、时间、容量、坐标及局部调整范围限制，请人工核对。')
   if (loads.some(v => v > capacity + 1e-6)) warnings.push('仍有超载趟次，当前可行转移无法完全消除超载。')
   if (geographyFirst && geographyBlocked) warnings.push('地理集中优先：已拒绝跨区、远端片区及明显扩大覆盖范围的转移；可能保留重量差额或超载，请调整趟次或人工分配。空趟需要先分配种子点。')
   if (limited) warnings.push('达到本次 500 步调整上限，可再次调整或人工核对。')

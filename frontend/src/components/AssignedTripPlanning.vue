@@ -14,7 +14,7 @@
         <button type="button" class="secondary" :disabled="busy" @click="setTripCount">设置趟数</button>
         <button type="button" class="secondary" :disabled="busy" @click="addTrip">增加一趟</button>
       </div>
-      <p class="muted">逐趟填写起止时间后自动分配。保留手动勾选；无时间限制的点留待手动安排。多趟匹配时优先可收运时间最长的趟，平局优先点少的趟。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
+      <p class="muted">逐趟填写起止时间后自动分配。受时间限制的点优先归入趟次顺序中最早可收的一趟，后续位置分组及装载调整也遵守此规则。重新点击时间分配会校正未锁定受限点的归属；保留锁定点及重复收运点，无时间限制的点留待位置分组。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssign">按时间自动分配</button>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssignLocation">按位置分配剩余点</button>
       <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。初始分组不计算道路里程，也不限制载重；可随后点击装载调整按钮。</p>
