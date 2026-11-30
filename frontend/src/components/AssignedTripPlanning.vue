@@ -6,8 +6,52 @@
     </div>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="status" role="status">{{ status }}</p>
+    <p v-if="routes.length && context.participation?.mode === 'DAY'" class="muted">当前方案来自第{{ context.participation.day }}天的参与点位。</p>
 
     <template v-if="!routes.length">
+      <fieldset :disabled="busy">
+        <legend>本次参与点位</legend>
+        <div class="trip-actions">
+          <label>选择方式
+            <select v-model="scopeMode" @change="changeScopeMode">
+              <option value="ALL">全部点位</option>
+              <option value="DAY" :disabled="!sourceContext.frequencyDays?.length">按频次选择当天</option>
+              <option value="CUSTOM">自定义点位</option>
+            </select>
+          </label>
+          <label v-if="scopeMode === 'DAY'">排班日
+            <select v-model.number="scopeDay" @change="applyScope">
+              <option v-for="day in sourceContext.frequencyDays" :key="day.day" :value="day.day">第{{ day.day }}天 · {{ day.indices.length }}点</option>
+            </select>
+          </label>
+          <span>岗位 {{ sourceContext.points.length }}点／本次参与 {{ context.points.length }}点／已安排 {{ assignedIndices.size }}点／待分配 {{ pendingCount }}点</span>
+        </div>
+        <p class="muted">按频次选择沿用岗位分配中当前点位分配方式计算的每天应收点。切换范围时，已排除的点会从各趟移除。</p>
+        <p v-if="sourceContext.frequencyError" class="warning">{{ sourceContext.frequencyError }}</p>
+        <template v-if="scopeMode === 'CUSTOM'">
+          <div class="trip-actions">
+            <input v-model.trim="scopeQuery" type="search" placeholder="搜索参与点位" aria-label="搜索参与点位" />
+            <button type="button" class="secondary" @click="batchScope('ALL')">全选搜索结果</button>
+            <button type="button" class="secondary" @click="batchScope('NONE')">清空搜索结果</button>
+            <button type="button" class="secondary" @click="batchScope('INVERT')">反选搜索结果</button>
+            <label>按频次批量选择
+              <select v-model="frequencyBatch"><option value="">选择频次</option>
+                <option v-for="group in frequencyGroups" :key="group.key" :value="group.key">{{ group.key.replace('/', '天/') }}次 · {{ group.count }}点</option>
+              </select>
+            </label>
+            <button type="button" class="secondary" :disabled="!frequencyBatch" @click="batchFrequency(true)">勾选该频次</button>
+            <button type="button" class="secondary" :disabled="!frequencyBatch" @click="batchFrequency(false)">排除该频次</button>
+          </div>
+          <ol class="point-list split-point-list assignment-point-list">
+            <li v-for="{ point, index } in scopeVisiblePoints" :key="index">
+              <label class="assignment-point-option">
+                <input type="checkbox" :checked="customIndices.includes(index)" @change="toggleScope(index, $event.target.checked)" />
+                <span>{{ pointName(point) }} <em class="assignment-frequency">频次 {{ point.frequencyLabel }}</em></span>
+              </label>
+            </li>
+          </ol>
+        </template>
+      </fieldset>
       <p>先设置趟数与时间，按时间限制分组，再按地理位置分配剩余点，确认分组后生成路线。同一个点仍可手动安排到不同趟。</p>
       <div class="trip-actions">
         <label>趟数 <input v-model="tripCount" type="number" min="1" step="1" :disabled="busy" /></label>
@@ -41,11 +85,11 @@
       <ul v-if="allocationPending.length" class="insertion-queue">
         <li v-for="item in allocationPending" :key="item.index">{{ pointName(context.points[item.index]) }}：{{ item.reason }}</li>
       </ul>
-      <TripGroupingPlot :trips="trips" :points="context.points" :capacity-kg="context.capacityKg" :mode="balanceMode" :target-rate="targetRate" :moves="balanceResult?.moves || []" />
+      <TripGroupingPlot :key="context.points.map(point => point.facilityId).join(',')" :trips="trips" :points="context.points" :capacity-kg="context.capacityKg" :mode="balanceMode" :target-rate="targetRate" :moves="balanceResult?.moves || []" />
       <div class="route-display-toggle trip-tabs">
         <button v-for="(trip, index) in trips" :key="trip.id" type="button" :disabled="busy"
           :class="{ active: activeTrip === index }" @click="activeTrip = index">第{{ index + 1 }}趟 · {{ trip.timeBegin || '未设时间' }}—{{ trip.timeEnd || '未设时间' }} · {{ trip.indices.length }}点 · {{ formatKg(tripWeight(trip)) }}</button>
-        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ context.points.length - assignedIndices.size }}点</button>
+        <button type="button" :class="{ active: activeTrip === -1 }" :disabled="busy" @click="activeTrip = -1">待分配点 · {{ pendingCount }}点（已选{{ selectedRemaining.length }}点）</button>
       </div>
 
       <fieldset :disabled="busy">
@@ -74,16 +118,16 @@
             </li>
           </ol>
         </template>
-        <p v-else>这里显示尚未归入任何趟的点。点击“按位置分配剩余点”完成地理分组，也可切换到某趟手动勾选。</p>
+        <p v-else>这里显示本次参与范围内尚未归入任何趟的点。勾选希望保留到后续插入队列的点；时间和位置自动分组使用整个参与范围。</p>
         <div class="trip-actions">
           <input v-model.trim="query" type="search" placeholder="搜索点位" aria-label="搜索点位" />
-          <button v-if="editedTrip" type="button" class="secondary" @click="selectVisible(true)">勾选当前列表</button>
-          <button v-if="editedTrip" type="button" class="secondary" @click="selectVisible(false)">取消当前列表勾选</button>
+          <button type="button" class="secondary" @click="selectVisible(true)">勾选当前列表</button>
+          <button type="button" class="secondary" @click="selectVisible(false)">取消当前列表勾选</button>
         </div>
         <ol class="point-list split-point-list assignment-point-list">
           <li v-for="{ point, index } in visiblePoints" :key="index">
             <label class="assignment-point-option">
-              <input v-if="editedTrip" type="checkbox" :checked="activeSelection.includes(index)" @change="togglePoint(index, $event.target.checked)" />
+              <input type="checkbox" :checked="activeSelection.includes(index)" @change="togglePoint(index, $event.target.checked)" />
               <span>{{ pointName(point) }} <em class="assignment-frequency">频次 {{ point.frequencyLabel }}</em>
                 <small>{{ pointRestrictionLabel(point) }} · {{ formatWeight(point.estimatedWeightKg) }}<template v-if="point.containerInfo"> · 桶 {{ point.containerInfo }}</template></small>
               </span>
@@ -92,7 +136,7 @@
           </li>
         </ol>
       </fieldset>
-      <button type="button" :disabled="busy" @click="generate">{{ busy ? '正在计算道路…' : '生成各趟路线' }}</button>
+      <button type="button" :disabled="busy || !context.points.length" @click="generate">{{ busy ? '正在计算道路…' : '生成各趟路线' }}</button>
     </template>
 
     <template v-else>
@@ -156,7 +200,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
 import ManualRouteTest from './ManualRouteTest.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
@@ -169,14 +213,33 @@ import { balanceTripLoads } from '../tripLoadBalancing.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
 const emit = defineEmits(['close', 'save'])
-const context = props.context
+const sourceContext = props.context
+const context = reactive({
+  ...sourceContext, points: [...sourceContext.points],
+  participation: sourceContext.participation || { mode: 'ALL', facilityIds: sourceContext.points.map(point => point.facilityId) }
+})
+const scopeMode = ref('ALL')
+const scopeDay = ref(sourceContext.frequencyDays?.[0]?.day || 1)
+const scopeQuery = ref('')
+const frequencyBatch = ref('')
+const customIndices = ref(sourceContext.points.map((_, index) => index))
+const scopeVisiblePoints = computed(() => sourceContext.points.map((point, index) => ({ point, index }))
+  .filter(({ point }) => pointName(point).toLowerCase().includes(scopeQuery.value.toLowerCase())))
+const frequencyGroups = computed(() => {
+  const groups = new Map()
+  for (const point of sourceContext.points) {
+    const key = point.frequencyKey || '未配置'
+    groups.set(key, (groups.get(key) || 0) + 1)
+  }
+  return [...groups].map(([key, count]) => ({ key, count }))
+})
 let nextTripId = 0
 let nextWaypointId = -1000
 let controller
 const trips = ref([])
 const tripCount = ref(1)
 const activeTrip = ref(0)
-const remainingSelection = ref([])
+const remainingSelection = ref(sourceContext.points.map((_, index) => index))
 const query = ref('')
 const waypointName = ref('')
 const longitude = ref('')
@@ -200,6 +263,7 @@ const tripWeight = trip => trip.indices.reduce((sum, index) => sum + Number(cont
 
 const editedTrip = computed(() => trips.value[activeTrip.value])
 const assignedIndices = computed(() => new Set(trips.value.flatMap(trip => trip.indices)))
+const pendingCount = computed(() => context.points.length - assignedIndices.value.size)
 const selectedRemaining = computed(() => remainingSelection.value.filter(index => !assignedIndices.value.has(index)))
 const activeSelection = computed(() => editedTrip.value?.indices || selectedRemaining.value)
 const visiblePoints = computed(() => context.points.map((point, index) => ({ point, index })).filter(({ point, index }) =>
@@ -247,6 +311,69 @@ function formatWeight(kg) {
 
 function formatKm(meters) {
   return (meters / 1000).toFixed(2) + ' km'
+}
+
+function changeScopeMode() {
+  if (scopeMode.value === 'CUSTOM') {
+    const included = new Set(context.points.map(point => String(point.facilityId)))
+    customIndices.value = sourceContext.points.flatMap((point, index) => included.has(String(point.facilityId)) ? [index] : [])
+  }
+  applyScope()
+}
+
+function applyScope() {
+  const indices = scopeMode.value === 'DAY'
+    ? sourceContext.frequencyDays?.find(day => day.day === scopeDay.value)?.indices || []
+    : scopeMode.value === 'CUSTOM' ? customIndices.value : sourceContext.points.map((_, index) => index)
+  const points = indices.map(index => sourceContext.points[index])
+  const newIndex = new Map(points.map((point, index) => [String(point.facilityId), index]))
+  const remap = indices => indices.flatMap(index => {
+    const next = newIndex.get(String(context.points[index].facilityId))
+    return next == null ? [] : [next]
+  })
+  const oldIds = new Set(context.points.map(point => String(point.facilityId)))
+  const pending = remap(remainingSelection.value)
+  for (const trip of trips.value) {
+    trip.indices = remap(trip.indices)
+    trip.lockedIndices = remap(trip.lockedIndices)
+  }
+  remainingSelection.value = [...pending, ...points.flatMap((point, index) => oldIds.has(String(point.facilityId)) ? [] : [index])]
+  context.points = points
+  context.participation = {
+    mode: scopeMode.value, day: scopeMode.value === 'DAY' ? scopeDay.value : null,
+    facilityIds: points.map(point => point.facilityId)
+  }
+  balanceUndo.value = balanceResult.value = null
+  allocationPending.value = []
+  status.value = `本次参与范围已更新，共${points.length}点。`
+  error.value = ''
+}
+
+function toggleScope(index, checked) {
+  if (checked && !customIndices.value.includes(index)) customIndices.value.push(index)
+  if (!checked) customIndices.value = customIndices.value.filter(item => item !== index)
+  applyScope()
+}
+
+function batchScope(mode) {
+  const indices = new Set(customIndices.value)
+  for (const { index } of scopeVisiblePoints.value) {
+    if (mode === 'ALL' || (mode === 'INVERT' && !indices.has(index))) indices.add(index)
+    else indices.delete(index)
+  }
+  customIndices.value = [...indices].sort((a, b) => a - b)
+  applyScope()
+}
+
+function batchFrequency(checked) {
+  const indices = new Set(customIndices.value)
+  sourceContext.points.forEach((point, index) => {
+    if ((point.frequencyKey || '未配置') !== frequencyBatch.value) return
+    if (checked) indices.add(index)
+    else indices.delete(index)
+  })
+  customIndices.value = [...indices].sort((a, b) => a - b)
+  applyScope()
 }
 
 function newTrip() {
@@ -412,7 +539,7 @@ function generate() {
     const result = await context.resolve(inputs, null, signal)
     if (signal.aborted) return
     routes.value = result.routes.map((route, index) => ({ ...route, id: trips.value[index].id, timeBegin: trips.value[index].timeBegin, timeEnd: trips.value[index].timeEnd, targetLoadKg: trips.value[index].targetLoadKg, lockedFacilityIds: trips.value[index].lockedIndices.map(i => context.points[i].facilityId), acceptsInsertions: inputs[index].acceptsInsertions }))
-    queue.value = context.points.map((_, index) => index).filter(index => !assignedIndices.value.has(index))
+    queue.value = [...selectedRemaining.value]
     history.value = []
     status.value = `已生成 ${routes.value.length} 趟。`
   })

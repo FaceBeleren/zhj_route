@@ -3883,8 +3883,24 @@ function openAssignedTripPlanning() {
     originRouteId: route.id,
     originRouteName: route.routeName,
     options, anchors, defaultStartKey, defaultEndKey,
+    frequencyDays: !assignmentFrequencyLoading.value && !assignmentFrequencyError.value
+      ? (assignmentVersions.value.some(version => version.applicableDays?.length)
+          ? Array.from({ length: assignmentScheduleCycleDays.value }, (_, index) => ({
+            day: index + 1,
+            indices: [...new Set(assignmentVersions.value
+              .filter(version => !version.scheduleDisabled && version.applicableDays?.includes(index + 1))
+              .flatMap(version => [...version.selectedIndices]))].sort((a, b) => a - b)
+          }))
+          : deepClone(assignmentFrequencyAnalysis.value.balanced?.dayPlans || [])) : [],
+    frequencyError: assignmentFrequencyLoading.value ? '频次读取中，请返回岗位分配稍后重试'
+      : assignmentFrequencyError.value || (assignmentFrequencyAnalysis.value.cycleDays > 366 ? '频次共同周期超过366天，请使用全部或自定义点位' : ''),
+
     vehicle: normalizedAssignmentVehicles()[0],
-    points: splitPlanPoints.value.map(point => ({ ...deepClone(point), frequencyLabel: assignmentFrequencyLabel(point) })),
+    points: splitPlanPoints.value.map(point => ({ ...deepClone(point), frequencyLabel: assignmentFrequencyLabel(point),
+      frequencyKey: (() => {
+        const frequency = assignmentFrequencyByFacility.value.get(String(point.facilityId))
+        return frequency ? `${frequency.period}/${frequency.collectCount}` : '1/1'
+      })() })),
     capacityKg: Number(options.ratedCapacityKg),
     startMinutes: parseClockMinutes(options.plannedStartTime),
     isViolation: arrivalViolatesTimeWindow,
@@ -3922,6 +3938,7 @@ function openSavedAssignedTripPlanning() {
       segments: route.segments
     })),
     points: plan.request?.pendingPoints || [],
+    participation: plan.request?.participation,
     vehicle: plan.routes[0],
     options,
     capacityKg: Number(options.ratedCapacityKg),

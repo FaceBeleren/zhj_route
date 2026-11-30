@@ -59,7 +59,7 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
       overloadedTripCount: legs.filter(leg => leg.weightKg > context.capacityKg + 1e-6).length,
       timeWindowConflictCount: legs.reduce((sum, leg) => sum + leg.violationCount, 0)
     },
-    request: { optimizeOptions: context.options, pendingPoints },
+    request: { optimizeOptions: context.options, pendingPoints, participation: context.participation },
     remark: disconnectedTrips.length ? '各趟起终点独立，未计入趟间接驳。' : undefined
   }
 }
