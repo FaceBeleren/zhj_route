@@ -6,6 +6,7 @@
     </div>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="status" role="status">{{ status }}</p>
+    <p v-if="routes.length && context.participation?.mode === 'SCHEME'" class="muted">当前方案沿用点位扩展中的「{{ context.participation.schemeName }}」。</p>
     <p v-if="routes.length && context.participation?.mode === 'DAY'" class="muted">当前方案来自第{{ context.participation.day }}天的参与点位。</p>
 
     <template v-if="!routes.length">
@@ -14,9 +15,15 @@
         <div class="trip-actions">
           <label>选择方式
             <select v-model="scopeMode" @change="changeScopeMode">
+              <option v-if="sourceContext.schemes?.length" value="SCHEME">沿用点位扩展方案</option>
               <option value="ALL">全部点位</option>
               <option value="DAY" :disabled="!sourceContext.frequencyDays?.length">按频次选择当天</option>
               <option value="CUSTOM">自定义点位</option>
+            </select>
+          </label>
+          <label v-if="scopeMode === 'SCHEME'">点位方案
+            <select v-model="scopeSchemeId" @change="applyScope">
+              <option v-for="scheme in sourceContext.schemes" :key="scheme.id" :value="scheme.id">{{ scheme.name }} · {{ scheme.indices.length }}点<template v-if="scheme.applicableDays.length"> · 第{{ scheme.applicableDays.join('、') }}天</template></option>
             </select>
           </label>
           <label v-if="scopeMode === 'DAY'">排班日
@@ -218,7 +225,9 @@ const context = reactive({
   ...sourceContext, points: [...sourceContext.points],
   participation: sourceContext.participation || { mode: 'ALL', facilityIds: sourceContext.points.map(point => point.facilityId) }
 })
-const scopeMode = ref('ALL')
+const scopeMode = ref(sourceContext.schemes?.length ? 'SCHEME' : 'ALL')
+const scopeSchemeId = ref(sourceContext.schemes?.find(scheme => scheme.id === sourceContext.activeSchemeId)?.id
+  || sourceContext.schemes?.[0]?.id || '')
 const scopeDay = ref(sourceContext.frequencyDays?.[0]?.day || 1)
 const scopeQuery = ref('')
 const frequencyBatch = ref('')
@@ -322,9 +331,10 @@ function changeScopeMode() {
 }
 
 function applyScope() {
-  const indices = scopeMode.value === 'DAY'
-    ? sourceContext.frequencyDays?.find(day => day.day === scopeDay.value)?.indices || []
-    : scopeMode.value === 'CUSTOM' ? customIndices.value : sourceContext.points.map((_, index) => index)
+  const indices = scopeMode.value === 'SCHEME'
+    ? sourceContext.schemes?.find(scheme => scheme.id === scopeSchemeId.value)?.indices || []
+    : scopeMode.value === 'DAY' ? sourceContext.frequencyDays?.find(day => day.day === scopeDay.value)?.indices || []
+      : scopeMode.value === 'CUSTOM' ? customIndices.value : sourceContext.points.map((_, index) => index)
   const points = indices.map(index => sourceContext.points[index])
   const newIndex = new Map(points.map((point, index) => [String(point.facilityId), index]))
   const remap = indices => indices.flatMap(index => {
@@ -341,6 +351,8 @@ function applyScope() {
   context.points = points
   context.participation = {
     mode: scopeMode.value, day: scopeMode.value === 'DAY' ? scopeDay.value : null,
+    schemeId: scopeMode.value === 'SCHEME' ? scopeSchemeId.value : null,
+    schemeName: scopeMode.value === 'SCHEME' ? sourceContext.schemes?.find(scheme => scheme.id === scopeSchemeId.value)?.name : null,
     facilityIds: points.map(point => point.facilityId)
   }
   balanceUndo.value = balanceResult.value = null
@@ -398,7 +410,10 @@ function addTrip() {
   tripCount.value = trips.value.length
 }
 
-if (!context.savedPlan) addTrip()
+if (!context.savedPlan) {
+  addTrip()
+  if (scopeMode.value === 'SCHEME') applyScope()
+}
 
 function setTripCount() {
   balanceUndo.value = balanceResult.value = null

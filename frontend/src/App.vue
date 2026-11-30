@@ -3883,6 +3883,13 @@ function openAssignedTripPlanning() {
     originRouteId: route.id,
     originRouteName: route.routeName,
     options, anchors, defaultStartKey, defaultEndKey,
+    schemes: assignmentVersions.value.filter(version => !version.scheduleDisabled).map(version => ({
+      id: String(version.id), name: version.name,
+      indices: [...version.selectedIndices].sort((a, b) => a - b),
+      applicableDays: [...(version.applicableDays || [])]
+    })),
+    activeSchemeId: String(assignmentActiveVersionId.value || ''),
+
     frequencyDays: !assignmentFrequencyLoading.value && !assignmentFrequencyError.value
       ? (assignmentVersions.value.some(version => version.applicableDays?.length)
           ? Array.from({ length: assignmentScheduleCycleDays.value }, (_, index) => ({
@@ -3893,7 +3900,7 @@ function openAssignedTripPlanning() {
           }))
           : deepClone(assignmentFrequencyAnalysis.value.balanced?.dayPlans || [])) : [],
     frequencyError: assignmentFrequencyLoading.value ? '频次读取中，请返回岗位分配稍后重试'
-      : assignmentFrequencyError.value || (assignmentFrequencyAnalysis.value.cycleDays > 366 ? '频次共同周期超过366天，请使用全部或自定义点位' : ''),
+      : assignmentFrequencyError.value || (assignmentFrequencyAnalysis.value.cycleDays > 366 ? '频次共同周期超过366天，可使用已选方案、全部或自定义点位' : ''),
 
     vehicle: normalizedAssignmentVehicles()[0],
     points: splitPlanPoints.value.map(point => ({ ...deepClone(point), frequencyLabel: assignmentFrequencyLabel(point),
