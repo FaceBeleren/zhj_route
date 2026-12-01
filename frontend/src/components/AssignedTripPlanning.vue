@@ -9,6 +9,27 @@
     <p v-if="routes.length && context.participation?.mode === 'SCHEME'" class="muted">当前方案沿用点位扩展中的「{{ context.participation.schemeName }}」。</p>
     <p v-if="routes.length && context.participation?.mode === 'DAY'" class="muted">当前方案来自第{{ context.participation.day }}天的参与点位。</p>
 
+    <button type="button" class="secondary" :disabled="busy" @click="openTimeWindows">修改时间窗</button>
+    <fieldset v-if="timeWindowDraft" :disabled="busy" class="time-window-editor">
+      <legend>修改当前方案时间窗</legend>
+      <p class="muted">保留分组、点序及锁定；不修改点位主数据。同一点多趟共用准入时间。应用后重新推算到达时间，冲突不会自动挪点。清空时间表示不限，结束早于开始表示跨午夜。</p>
+      <div v-for="(trip, index) in timeWindowDraft.trips" :key="index" class="trip-actions">
+        <strong>第{{ index + 1 }}趟</strong>
+        <label>开始 <input v-model="trip.timeBegin" type="time" step="1" /></label>
+        <label>结束 <input v-model="trip.timeEnd" type="time" step="1" /></label>
+      </div>
+      <input v-model.trim="timeWindowQuery" type="search" placeholder="搜索点位时间窗" aria-label="搜索点位时间窗" />
+      <div class="trip-point-details"><table><thead><tr><th>点位</th><th>允许开始</th><th>允许结束</th><th>禁止开始</th><th>禁止结束</th></tr></thead><tbody>
+        <tr v-for="point in visibleWindowPoints" :key="point.facilityId"><td>{{ pointName(point) }}</td>
+          <td><input v-model="point.allowTimeBegin" type="time" step="1" aria-label="允许开始" /></td>
+          <td><input v-model="point.allowTimeEnd" type="time" step="1" aria-label="允许结束" /></td>
+          <td><input v-model="point.barredTimeBegin" type="time" step="1" aria-label="禁止开始" /></td>
+          <td><input v-model="point.barredTimeEnd" type="time" step="1" aria-label="禁止结束" /></td>
+        </tr>
+      </tbody></table></div>
+      <div class="trip-actions"><button type="button" @click="applyTimeWindows">应用并校验</button><button type="button" class="secondary" @click="timeWindowDraft = null">取消</button></div>
+    </fieldset>
+
     <template v-if="!routes.length">
       <fieldset :disabled="busy">
         <legend>本次参与点位</legend>
@@ -184,6 +205,7 @@
             <small v-if="routes[index].timeBegin" class="muted">分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
             <small v-if="!routes[index].acceptsInsertions" class="muted">本趟不接收待分配点</small>
             <small v-if="leg.weightKg > context.capacityKg + 1e-6" class="warning">超过额定载重</small>
+            <small v-if="leg.tripTimeViolation" class="warning">实际行程超出本趟时段</small>
             <small v-if="leg.violationCount" class="warning">时间窗冲突 {{ leg.violationCount }} 处</small>
           </div>
           <p>{{ leg.points.map(pointName).join(' → ') }}</p>
@@ -213,8 +235,7 @@ import ManualRouteTest from './ManualRouteTest.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
 import TripGroupingPlot from './TripGroupingPlot.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
-import { singleTripTimeline } from '../singleTripTimeWindow.js'
-import { buildAssignedTripSavePayload, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
+import { buildAssignedTripSavePayload, applyAssignedTimeWindows, scheduledAssignedTrips, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
 import { balanceTripLoads } from '../tripLoadBalancing.js'
 
@@ -278,16 +299,10 @@ const activeSelection = computed(() => editedTrip.value?.indices || selectedRema
 const visiblePoints = computed(() => context.points.map((point, index) => ({ point, index })).filter(({ point, index }) =>
   (editedTrip.value || !assignedIndices.value.has(index)) && pointName(point).toLowerCase().includes(query.value.toLowerCase())))
 
-const scheduled = computed(() => {
-  let cursor = context.startMinutes
-  return routes.value.map((route, index) => {
-    const timeline = singleTripTimeline(route, {}, cursor, context.isViolation, undefined, false)
-    cursor = timeline.endMinutes
-    const leg = timeline.legs[0]
-    const weightKg = leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0)
-    return { ...leg, no: index + 1, weightKg, acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd, targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds }
-  })
-})
+const timeWindowDraft = ref(null)
+const timeWindowQuery = ref('')
+const visibleWindowPoints = computed(() => (timeWindowDraft.value?.points || []).filter(point => pointName(point).toLowerCase().includes(timeWindowQuery.value.toLowerCase())))
+const scheduled = computed(() => scheduledAssignedTrips(routes.value, context.startMinutes, context.isViolation))
 const mileage = computed(() => summarizeSingleTripMileage(scheduled.value))
 const disconnectedTrips = computed(() => routes.value.flatMap((route, index) => {
   if (index === 0) return []
@@ -619,6 +634,43 @@ function saveEditorCopy(payload) {
   save()
 }
 
+function openTimeWindows() {
+  const rows = routes.value.length ? routes.value : trips.value
+  const unique = new Map()
+  const candidates = [...context.points, ...routes.value.flatMap(route => route.points.filter(point => point.role === 'MIDDLE'))]
+  candidates.forEach(point => unique.set(String(point.facilityId), { ...point }))
+  timeWindowDraft.value = { trips: rows.map(trip => ({ id: trip.id, timeBegin: trip.timeBegin || '', timeEnd: trip.timeEnd || '' })), points: [...unique.values()] }
+  timeWindowQuery.value = ''
+  error.value = ''
+}
+
+function applyTimeWindows() {
+  try {
+    const generated = routes.value.length > 0
+    const rows = generated ? routes.value : trips.value.map(trip => ({ ...trip, points: [] }))
+    const result = applyAssignedTimeWindows(rows, context.points, timeWindowDraft.value)
+    context.points = result.points
+    // Keep source points in sync so changing participation scope retains overrides.
+    const overrides = new Map(result.points.map(point => [String(point.facilityId), point]))
+    sourceContext.points.forEach(point => {
+      const updated = overrides.get(String(point.facilityId))
+      if (updated) ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].forEach(key => { point[key] = updated[key] })
+    })
+    if (generated) routes.value = result.routes
+    trips.value.forEach((trip, index) => {
+      if (result.routes[index]) { trip.timeBegin = result.routes[index].timeBegin; trip.timeEnd = result.routes[index].timeEnd }
+    })
+    history.value = []
+    balanceResult.value = balanceUndo.value = null
+    timeWindowDraft.value = null
+    error.value = ''
+    const conflicts = scheduled.value.reduce((sum, leg) => sum + leg.violationCount, 0)
+    const tripConflicts = scheduled.value.filter(leg => leg.tripTimeViolation).length
+    status.value = generated ? `时间窗已应用，保留原分组与点序；点位冲突 ${conflicts} 处，趟次超时 ${tripConflicts} 趟。点击确认保存写入方案。`
+      : '时间窗已应用，保留现有分组和锁定；可生成路线校验实际到达时间。'
+  } catch (cause) { error.value = cause.message }
+}
+
 function editConfiguration() {
   resultTripId.value = null
   routes.value = []
@@ -628,6 +680,7 @@ function editConfiguration() {
 }
 
 function save() {
+  if (timeWindowDraft.value) { error.value = '请先应用或取消时间窗修改。'; return }
   emit('save', buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value))
 }
 

@@ -179,3 +179,45 @@ test('调序回写拒绝跨趟换点、移动场站、丢失道路或移动固�
   assert.throws(() => apply({ points, segments: [] }), /道路/)
   assert.throws(() => apply({ points: [points[0], points[2], points[1], points[3], points[4]], segments: original[0].segments }), /锚点/)
 })
+
+
+import { applyAssignedTimeWindows, scheduledAssignedTrips } from '../src/assignedTripPlanning.js'
+test('时间窗修改保留分组点序锁定道路，同点跨趟统一覆盖，清空不回落旧值', () => {
+  const point = { facilityId: 3, role: 'MIDDLE', allowTimeBegin: '08:00', allowTimeEnd: '09:00' }
+  const roads = [{ distance: 100, durationMinutes: 5 }, { distance: 100, durationMinutes: 5 }]
+  const rows = [1, 2].map(id => ({ id, lockedFacilityIds: [3], points: [{ facilityId: 1, role: 'START' }, point, { facilityId: 2, role: 'END' }], segments: roads }))
+  const draft = { trips: [{ timeBegin: '07:00', timeEnd: '08:00' }, { timeBegin: '09:00', timeEnd: '10:00' }],
+    points: [{ facilityId: 3, allowTimeBegin: '', allowTimeEnd: '', barredTimeBegin: '06:00', barredTimeEnd: '07:00' }] }
+  const result = applyAssignedTimeWindows(rows, [point], draft)
+  assert.equal(rows[0].points[1].allowTimeBegin, '08:00')
+  assert.equal(result.routes[0].segments, roads)
+  assert.deepEqual(result.routes[0].lockedFacilityIds, [3])
+  assert.deepEqual(result.routes[0].points.map(p => p.facilityId), [1, 3, 2])
+  assert.ok(result.routes.every(r => r.points[1].allowTimeBegin === null && r.points[1].barredTimeBegin === '06:00'))
+  assert.equal(result.points[0].allowTimeEnd, null)
+  const legs = scheduledAssignedTrips(result.routes, 360, () => false)
+  assert.equal(legs[0].points[0].arrivalMinutes, 420)
+  assert.equal(legs[1].points[0].arrivalMinutes, 540)
+  const payload = buildAssignedTripSavePayload(legs, { points: result.points, capacityKg: 1000 }, [0], [])
+  assert.equal(payload.routes[0].points[1].barredTimeBegin, '06:00')
+  assert.equal(payload.request.pendingPoints[0].allowTimeBegin, null)
+})
+test('无效时段拒绝整体应用，并校验已经变化的趟序', () => {
+  const routes = [{ id: 1, points: [] }]
+  assert.throws(() => applyAssignedTimeWindows(routes, [], { trips: [{ timeBegin: '08:00', timeEnd: '' }], points: [] }))
+  assert.throws(() => applyAssignedTimeWindows(routes, [], { trips: [{}], points: [{ facilityId: 1, barredTimeBegin: '07:00' }] }))
+  assert.throws(() => applyAssignedTimeWindows(routes, [], { trips: [{ id: 2 }], points: [] }))
+  assert.deepEqual(routes, [{ id: 1, points: [] }])
+})
+test('重算时间按连续行驶校验点位准入和趟次结束，不把迟到推迟到次日', () => {
+  const route = { timeBegin: '06:00', timeEnd: '06:10', points: [{ role: 'START' }, { role: 'MIDDLE', allowTimeBegin: '07:00', allowTimeEnd: '08:00' }, { role: 'END' }],
+    segments: [{ distance: 100, durationMinutes: 5 }, { distance: 100, durationMinutes: 10 }] }
+  const legs = scheduledAssignedTrips([route, { ...route, timeBegin: '06:10', timeEnd: '06:20' }], 360, violation)
+  assert.equal(legs[0].violationCount, 1)
+  assert.equal(legs[0].tripTimeViolation, true)
+  assert.equal(legs[1].points[0].arrivalMinutes, 375)
+  const late = scheduledAssignedTrips([route], 400, violation)
+  assert.equal(late[0].points[0].arrivalMinutes, 400)
+  const midnight = scheduledAssignedTrips([{ ...route, timeBegin: '23:00', timeEnd: '00:10' }, { ...route, timeBegin: '00:10', timeEnd: '02:00' }], 1320, () => false)
+  assert.equal(midnight[1].points[0].arrivalMinutes, 1450)
+})

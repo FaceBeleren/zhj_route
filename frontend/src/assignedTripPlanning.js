@@ -1,4 +1,5 @@
 import { summarizeSingleTripMileage } from './singleTripDetours.js'
+import { singleTripTimeline } from './singleTripTimeWindow.js'
 
 export function tripEndpoint(anchor, role) {
   if (!anchor) throw new Error('请为每趟选择起点和终点。')
@@ -57,6 +58,7 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
       disconnectedTrips,
       pendingPointCount: pendingPoints.length,
       overloadedTripCount: legs.filter(leg => leg.weightKg > context.capacityKg + 1e-6).length,
+      tripTimeConflictCount: legs.filter(leg => leg.tripTimeViolation).length,
       timeWindowConflictCount: legs.reduce((sum, leg) => sum + leg.violationCount, 0)
     },
     request: { optimizeOptions: context.options, pendingPoints, participation: context.participation },
@@ -220,5 +222,50 @@ export function applyAssignedTripOrderResult(routes, result) {
     if (segments?.length !== after.length - 1) throw new Error('调整后的道路分段不完整。')
     return { ...original, points: after.map(({ manualToken, comparisonSelected, comparisonArrivalTime, comparisonDepartureTime, ...p }) => p),
       segments, roadSegments: segments, distance: edited.distance, durationMinutes: edited.durationMinutes }
+  })
+}
+
+
+const windowFields = ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd']
+
+// Validate the complete draft before applying any changes to the plan.
+export function applyAssignedTimeWindows(routes, points, draft) {
+  if (routes.length !== draft.trips.length || routes.some((route, i) => draft.trips[i].id != null && route.id !== draft.trips[i].id)) throw new Error('趟次已变化，请重新打开时间窗编辑。')
+  draft.trips.forEach(trip => { if (trip.timeBegin || trip.timeEnd) tripTimeRange(trip) })
+  const overrides = new Map(draft.points.map(point => {
+    windowFields.forEach(key => {
+      if (point[key] && parseTripClock(point[key]) == null) throw new Error('点位时间格式无效。')
+    })
+    if (Boolean(point.barredTimeBegin) !== Boolean(point.barredTimeEnd)) throw new Error('禁止时段请同时填写开始和结束，或同时清空。')
+    return [String(point.facilityId), Object.fromEntries(windowFields.map(key => [key, point[key] || null]))]
+  }))
+  const update = point => overrides.has(String(point.facilityId)) && point.role !== 'START' && point.role !== 'END'
+    ? { ...point, ...overrides.get(String(point.facilityId)) } : { ...point }
+  return {
+    routes: routes.map((route, index) => ({ ...route, timeBegin: draft.trips[index].timeBegin || '',
+      timeEnd: draft.trips[index].timeEnd || '', points: route.points.map(update) })),
+    points: points.map(update)
+  }
+}
+
+export function scheduledAssignedTrips(routes, startMinutes, isViolation) {
+  let cursor = startMinutes, previousStart = null
+  return routes.map((route, index) => {
+    let range
+    if (route.timeBegin || route.timeEnd) {
+      range = tripTimeRange(route)
+      const day = Math.floor((previousStart ?? startMinutes) / 1440) * 1440
+      range = { start: range.start + day, end: range.end + day }
+      if (previousStart != null && range.start < previousStart) { range.start += 1440; range.end += 1440 }
+      previousStart = range.start
+    }
+    const timeline = singleTripTimeline(route, {}, Math.max(cursor, range?.start ?? cursor), isViolation, undefined, false)
+    cursor = timeline.endMinutes
+    const leg = timeline.legs[0]
+    return { ...leg, no: index + 1,
+      weightKg: leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0),
+      acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd,
+      targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds,
+      tripTimeViolation: Boolean(range && (leg.points[0].arrivalMinutes >= range.end || cursor > range.end)) }
   })
 }
