@@ -237,7 +237,7 @@ export function scheduledAssignedTrips(routes, startMinutes, isViolation) {
       if (previousStart != null && range.start < previousStart) { range.start += 1440; range.end += 1440 }
       previousStart = range.start
     }
-    const timeline = singleTripTimeline(route, {}, Math.max(cursor, range?.start ?? cursor), isViolation, undefined, false)
+    const timeline = singleTripTimeline(route, {}, Math.max(cursor, range?.start ?? cursor), isViolation, undefined, false, false)
     cursor = timeline.endMinutes
     const leg = timeline.legs[0]
     return { ...leg, no: index + 1,

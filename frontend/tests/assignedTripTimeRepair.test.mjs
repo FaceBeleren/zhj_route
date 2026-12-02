@@ -83,3 +83,30 @@ test('已有合法点序不为缩短里程而额外调序', async () => {
   assert.equal(result.improved, false)
   assert.deepEqual(result.routes, rows)
 })
+
+
+test('准入窗只看到达：08:52到达09:06离开不超窗，仍计作业耗时和后续到达', async () => {
+  const rows = [route([point(2, { allowTimeBegin: '08:00', allowTimeEnd: '09:00', operationDurationMinutes: 14 }), point(3, { allowTimeEnd: '09:10' })],
+    { timeBegin: '08:47', timeEnd: '10:00' })]
+  const result = await repairAssignedTripOrder({ ...config(rows), startMinutes: 527, maxEvaluations: 0 })
+  const points = result.beforeLegs[0].points
+  assert.equal(points[1].arrivalTime, '08:52')
+  assert.equal(points[1].departureTime, '09:06')
+  assert.equal(points[1].timeWindowViolation, false)
+  assert.equal(points[2].arrivalTime, '09:11')
+  assert.equal(points[2].timeWindowViolation, true)
+  assert.equal(result.before.conflicts, 1)
+  assert.equal(result.before.severity, 1)
+})
+
+test('只有离开越过准入窗不触发调序，但整趟作业超时仍单独提示', async () => {
+  const rows = [route([point(2, { allowTimeBegin: '08:00', allowTimeEnd: '09:00', operationDurationMinutes: 14 })],
+    { timeBegin: '08:47', timeEnd: '10:00' })]
+  const result = await repairAssignedTripOrder({ ...config(rows), startMinutes: 527, resolveRoad: async () => { throw new Error('不应调序') } })
+  assert.equal(result.before.conflicts, 0)
+  assert.equal(result.evaluations, 0)
+  assert.equal(result.improved, false)
+  const late = await repairAssignedTripOrder({ ...config([{ ...rows[0], timeEnd: '09:00' }]), startMinutes: 527 })
+  assert.equal(late.before.conflicts, 0)
+  assert.equal(late.before.tripConflicts, 1)
+})

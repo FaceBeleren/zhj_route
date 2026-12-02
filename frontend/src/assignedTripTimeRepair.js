@@ -26,7 +26,7 @@ export function assignedRepairMetrics(legs, isViolation) {
     conflicts: legs.reduce((sum, leg) => sum + leg.violationCount, 0),
     tripConflicts: legs.filter(leg => leg.tripTimeViolation).length,
     severity: legs.reduce((sum, leg) => sum + leg.points.filter(p => p.role === 'MIDDLE' && p.timeWindowViolation)
-      .reduce((value, p) => value + severity(p, p.arrivalMinutes) + severity(p, p.departureMinutes), 0), 0),
+      .reduce((value, p) => value + severity(p, p.arrivalMinutes), 0), 0),
     distance: legs.reduce((sum, leg) => sum + leg.distance, 0)
   }
 }

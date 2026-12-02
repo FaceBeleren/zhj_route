@@ -28,7 +28,7 @@ function routeFromPoints(source, points, segments) {
     planningTotalDurationMinutes: travel + operation, displayTotalDurationMinutes: travel + operation }
 }
 
-export function singleTripTimeline(route, detours, startMinutes, isViolation, penaltyForViolation = () => 1, includeDetours = true) {
+export function singleTripTimeline(route, detours, startMinutes, isViolation, penaltyForViolation = () => 1, includeDetours = true, checkDeparture = true) {
   const points = route?.points || []
   const base = route?.roadSegments || route?.segments || []
   if (points.length < 2 || base.length !== points.length - 1) throw new Error('单趟行程点位与道路不对应')
@@ -41,10 +41,10 @@ export function singleTripTimeline(route, detours, startMinutes, isViolation, pe
     const arrivalMinutes = cursor
     cursor += Number(point.operationDurationMinutes || 0)
     const departureMinutes = cursor
-    const violated = point.role === 'MIDDLE' && (isViolation(point, arrivalMinutes) || isViolation(point, departureMinutes))
+    const violated = point.role === 'MIDDLE' && (isViolation(point, arrivalMinutes) || (checkDeparture && isViolation(point, departureMinutes)))
     if (violated) {
       violations.push({ facilityId: String(point.facilityId), facilityName: point.facilityName, arrivalMinutes, departureMinutes })
-      penalty += Math.max(penaltyForViolation(point, arrivalMinutes), penaltyForViolation(point, departureMinutes), 1)
+      penalty += Math.max(penaltyForViolation(point, arrivalMinutes), checkDeparture ? penaltyForViolation(point, departureMinutes) : 0, 1)
     }
     legPoints.push({ ...point, arrivalMinutes, departureMinutes, arrivalTime: clock(arrivalMinutes), departureTime: clock(departureMinutes), timeWindowViolation: violated })
   }

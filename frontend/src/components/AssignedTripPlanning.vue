@@ -155,7 +155,7 @@
         <button v-if="repairing" type="button" class="secondary" @click="controller?.abort()">取消时间窗修正</button>
         <button type="button" :disabled="busy" @click="save">确认保存</button>
       </div>
-      <p class="muted">时间窗修正仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。按道路耗时与作业时长重算所有后续趟次，不自动在点位等待，不保证一定有可行解。</p>
+      <p class="muted">时间窗修正仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。点位准入仅校验到达时刻，离开时间不参与点位超窗判定；作业时长仍计入后续到达时间。按道路耗时与作业时长重算所有后续趟次，不自动在点位等待，不保证一定有可行解。</p>
       <section v-if="timeRepair" class="time-repair-comparison">
         <h3>时间窗点序修正对比</h3>
         <p v-if="!timeRepairFresh" class="warning">原路线已变化，本次对比已失效，请重新修正。</p>
