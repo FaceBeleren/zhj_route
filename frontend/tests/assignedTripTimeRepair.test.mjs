@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { repairAssignedTripOrder } from '../src/assignedTripTimeRepair.js'
+import { assignedRepairMoves, repairAssignedTripOrder } from '../src/assignedTripTimeRepair.js'
 import { applyAssignedTripOrderResult, buildAssignedTripSavePayload } from '../src/assignedTripPlanning.js'
 
 const segment = (distance = 100, durationMinutes = 5) => ({ distance, durationMinutes, pathSource: 'OD_CACHE', path: [{ longitude: 1, latitude: 1 }, { longitude: 2, latitude: 2 }] })
@@ -109,4 +109,94 @@ test('只有离开越过准入窗不触发调序，但整趟作业超时仍单�
   const late = await repairAssignedTripOrder({ ...config([{ ...rows[0], timeEnd: '09:00' }]), startMinutes: 527 })
   assert.equal(late.before.conflicts, 0)
   assert.equal(late.before.tripConflicts, 1)
+})
+
+
+test('相邻四个同窗点一次整组后移，内部顺序和逐点作业时长保留，首个有效候选立即采用', async () => {
+  const block = [2, 3, 4, 5].map(id => point(id, { allowTimeBegin: '05:00', allowTimeEnd: '07:00', operationDurationMinutes: 2 }))
+  const normals = [10, 11, 12, 13, 14, 15].map(id => point(id, { operationDurationMinutes: 10 }))
+  const rows = [route([...block, ...normals], { timeBegin: '04:00', timeEnd: '08:00' })]
+  const original = structuredClone(rows), progress = []
+  const result = await repairAssignedTripOrder({ ...config(rows), startMinutes: 240,
+    resolveRoad: async () => ({ segments: [segment()] }), onProgress: value => progress.push(value) })
+  assert.equal(result.before.conflicts, 4)
+  assert.equal(result.after.conflicts, 0)
+  assert.equal(result.blockMoves, 1)
+  assert.equal(result.accepted, 1)
+  assert.equal(result.evaluations, 1)
+  assert.equal(progress[0].accepted, 1)
+  assert.equal(result.moves[0].count, 4)
+  const ids = result.routes[0].points.map(p => p.facilityId)
+  const first = ids.indexOf(2)
+  assert.ok(first > 1)
+  assert.deepEqual(ids.slice(first, first + 4), [2, 3, 4, 5])
+  assert.ok(result.afterLegs[0].points.filter(p => [2, 3, 4, 5].includes(p.facilityId)).every(p => !p.timeWindowViolation && p.departureMinutes - p.arrivalMinutes === 2))
+  assert.deepEqual(rows, original)
+  assert.deepEqual(result.routes[0].lockedFacilityIds, [2])
+})
+
+test('整组无效时回退逐点调整，不强制相同时间窗永远打包', async () => {
+  const row = route([point(2, { allowTimeBegin: '06:00', allowTimeEnd: '06:30' }), point(3, { allowTimeBegin: '06:00', allowTimeEnd: '06:30' }), point(4)])
+  row.segments[1] = segment(400, 40)
+  const sizes = []
+  const result = await repairAssignedTripOrder({ ...config([row]), resolveRoad: async () => ({ segments: [segment()] }), onProgress: value => sizes.push(value.candidateSize) })
+  assert.equal(sizes[0], 2)
+  assert.ok(sizes.includes(1))
+  assert.equal(result.after.conflicts, 0)
+  assert.equal(result.blockMoves, 0)
+  assert.equal(result.moves[0].count, 1)
+})
+
+test('临时组只识别连续同窗且有冲突的收运点，不越固定途经点，不合并不同禁止时段', () => {
+  const time = { allowTimeBegin: '07:00', allowTimeEnd: '09:00' }
+  const points = [point(1, { role: 'START' }), point(2, time), point(3, { ...time, allowTimeBegin: '07:00:00' }),
+    point(-1, { role: 'VIA', weightSource: 'ANCHOR' }), point(4, time), point(5, { ...time, barredTimeBegin: '08:00', barredTimeEnd: '08:10' }), point(9, { role: 'END' })]
+  const row = { points, segments: points.slice(1).map(() => segment()) }
+  const leg = { points: points.map((p, i) => ({ ...p, arrivalMinutes: 360 + i * 5, timeWindowViolation: p.role === 'MIDDLE' })) }
+  const moves = [...assignedRepairMoves(row, leg, violation)]
+  assert.ok(!moves.some(move => move.count > 2))
+  assert.ok(!moves.some(move => move.count > 1 && move.from >= 4))
+  // The first group has no alternative slot before the fixed VIA, so it cannot cross it.
+  assert.ok(moves.every(move => move.points[3].facilityId === -1))
+  assert.ok(moves.every(move => move.points.slice(1, 3).every(p => [2, 3].includes(p.facilityId))))
+})
+
+test('整组转移也受取消和候选上限限制，不改原路线或返回未校验的候选', async () => {
+  const rows = [route([point(2, { allowTimeBegin: '07:00' }), point(3, { allowTimeBegin: '07:00' }), point(4, { operationDurationMinutes: 60 })])]
+  const original = structuredClone(rows), controller = new AbortController()
+  await assert.rejects(repairAssignedTripOrder({ ...config(rows), signal: controller.signal, resolveRoad: async () => {
+    controller.abort(); return { segments: [segment()] }
+  } }), { name: 'AbortError' })
+  assert.deepEqual(rows, original)
+  const limited = await repairAssignedTripOrder({ ...config(rows), maxEvaluations: 0 })
+  assert.equal(limited.limited, true)
+  assert.equal(limited.blockMoves, 0)
+  assert.deepEqual(limited.routes, original)
+})
+
+
+test('后面趟次的同窗组优先于前趟正常点，一次点击连续修正两个临时组', async () => {
+  const first = route([point(40), point(41), point(42)], { timeBegin: '04:00', timeEnd: '05:00' })
+  const time = { allowTimeBegin: '05:00', allowTimeEnd: '07:00', operationDurationMinutes: 1 }
+  const second = route([point(2, time), point(3, time), point(10, { operationDurationMinutes: 20 }), point(11, { operationDurationMinutes: 20 })], { id: 2, timeBegin: '04:20', timeEnd: '08:00' })
+  const thirdTime = { allowTimeBegin: '08:00', allowTimeEnd: '10:00', operationDurationMinutes: 1 }
+  const third = route([point(4, thirdTime), point(5, thirdTime), point(12, { operationDurationMinutes: 30 }), point(13, { operationDurationMinutes: 30 })], { id: 3, timeBegin: '07:00', timeEnd: '11:00' })
+  const progress = []
+  const result = await repairAssignedTripOrder({ ...config([first, second, third]), startMinutes: 240,
+    resolveRoad: async () => ({ segments: [segment()] }), onProgress: value => progress.push(value) })
+  assert.equal(progress[0].candidateSize, 2)
+  assert.ok(result.blockMoves >= 2)
+  assert.equal(result.after.conflicts, 0)
+  assert.deepEqual(result.routes[0], first)
+  assert.deepEqual(result.moves.slice(0, 2).map(move => move.tripIndex), [1, 2])
+})
+
+test('迟到的相邻同窗组也能整体前移，各子点时间窗仍分别校验', async () => {
+  const time = { allowTimeBegin: '06:00', allowTimeEnd: '06:25', operationDurationMinutes: 2 }
+  const rows = [route([point(10, { operationDurationMinutes: 30 }), point(2, time), point(3, time)])]
+  const result = await repairAssignedTripOrder({ ...config(rows), resolveRoad: async () => ({ segments: [segment()] }) })
+  assert.equal(result.before.conflicts, 2)
+  assert.equal(result.after.conflicts, 0)
+  assert.equal(result.blockMoves, 1)
+  assert.deepEqual(result.routes[0].points.map(p => p.facilityId), [1, 2, 3, 10, 9])
 })

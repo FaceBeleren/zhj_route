@@ -155,7 +155,7 @@
         <button v-if="repairing" type="button" class="secondary" @click="controller?.abort()">取消时间窗修正</button>
         <button type="button" :disabled="busy" @click="save">确认保存</button>
       </div>
-      <p class="muted">时间窗修正仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。点位准入仅校验到达时刻，离开时间不参与点位超窗判定；作业时长仍计入后续到达时间。按道路耗时与作业时长重算所有后续趟次，不自动在点位等待，不保证一定有可行解。</p>
+      <p class="muted">时间窗修正先尝试将相邻、准入限制相同的冲突点临时整组挪动，组内顺序保持不变；整组无效再逐点尝试，不建立大小点位关系。仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。点位准入仅校验到达时刻，离开时间不参与点位超窗判定；作业时长仍计入后续到达时间。按道路耗时与作业时长重算所有后续趟次，不自动在点位等待，不保证一定有可行解。</p>
       <section v-if="timeRepair" class="time-repair-comparison">
         <h3>时间窗点序修正对比</h3>
         <p v-if="!timeRepairFresh" class="warning">原路线已变化，本次对比已失效，请重新修正。</p>
@@ -164,7 +164,8 @@
           <tr><td>超出趟次时段</td><td>{{ timeRepair.before.tripConflicts }} 趟</td><td>{{ timeRepair.after.tripConflicts }} 趟</td></tr>
           <tr><td>道路总里程</td><td>{{ formatKm(timeRepair.before.distance) }}</td><td>{{ formatKm(timeRepair.after.distance) }}</td></tr>
         </tbody></table>
-        <p>检查 {{ timeRepair.evaluations }} 个候选，采用 {{ timeRepair.accepted }} 轮改善。{{ timeRepair.limited ? '已达到搜索上限，当前结果不代表最优。' : '局部搜索已完成，当前结果不代表全局最优。' }}</p>
+        <p>检查 {{ timeRepair.evaluations }} 个候选，采用 {{ timeRepair.accepted }} 轮改善（整组挪动 {{ timeRepair.blockMoves }} 次）。{{ timeRepair.limited ? '已达到搜索上限，当前结果不代表最优。' : '局部搜索已完成，当前结果不代表全局最优。' }}</p>
+        <details v-if="timeRepair.moves?.some(move => move.count > 1)"><summary>查看临时整组挪动记录</summary><ol><li v-for="(move, index) in timeRepair.moves.filter(move => move.count > 1)" :key="index">第{{ move.tripIndex + 1 }}趟：{{ move.facilityNames.join('、') }}，从行程第{{ move.from + 1 }}位起挪到第{{ move.to + 1 }}位起（组内顺序不变）。</li></ol></details>
         <p v-if="timeRepair.after.conflicts || timeRepair.after.tripConflicts" class="warning">仍有时间冲突，请核对；可调整分趟或出发时间后重算。</p>
         <details v-for="(leg, index) in timeRepair.afterLegs" :key="index" open>
           <summary>第{{ index + 1 }}趟 · 点位冲突 {{ timeRepair.beforeLegs[index].violationCount }} → {{ leg.violationCount }}</summary>
@@ -649,7 +650,7 @@ function repairTimeWindows() {
     try {
       const result = await repairAssignedTripOrder({ routes: baseline, startMinutes: context.startMinutes,
         isViolation: context.isViolation, resolveRoad: context.resolveRoad, options: context.options, signal,
-        onProgress: progress => { status.value = `时间窗修正：已检查 ${progress.evaluations} 个候选，采用 ${progress.accepted} 轮改善。` } })
+        onProgress: progress => { status.value = `时间窗修正：已检查 ${progress.evaluations} 个候选，采用 ${progress.accepted} 轮改善（整组 ${progress.blockMoves} 次），正在尝试 ${progress.candidateSize} 点${progress.candidateSize > 1 ? '整组' : '移动'}。` } })
       if (signal.aborted) return
       timeRepair.value = { ...result, baseline, signature }
       status.value = result.improved ? '修正对比已生成，原路线保留；请查看对比后应用。'
