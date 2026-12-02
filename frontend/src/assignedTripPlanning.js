@@ -226,28 +226,6 @@ export function applyAssignedTripOrderResult(routes, result) {
 }
 
 
-const windowFields = ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd']
-
-// Validate the complete draft before applying any changes to the plan.
-export function applyAssignedTimeWindows(routes, points, draft) {
-  if (routes.length !== draft.trips.length || routes.some((route, i) => draft.trips[i].id != null && route.id !== draft.trips[i].id)) throw new Error('趟次已变化，请重新打开时间窗编辑。')
-  draft.trips.forEach(trip => { if (trip.timeBegin || trip.timeEnd) tripTimeRange(trip) })
-  const overrides = new Map(draft.points.map(point => {
-    windowFields.forEach(key => {
-      if (point[key] && parseTripClock(point[key]) == null) throw new Error('点位时间格式无效。')
-    })
-    if (Boolean(point.barredTimeBegin) !== Boolean(point.barredTimeEnd)) throw new Error('禁止时段请同时填写开始和结束，或同时清空。')
-    return [String(point.facilityId), Object.fromEntries(windowFields.map(key => [key, point[key] || null]))]
-  }))
-  const update = point => overrides.has(String(point.facilityId)) && point.role !== 'START' && point.role !== 'END'
-    ? { ...point, ...overrides.get(String(point.facilityId)) } : { ...point }
-  return {
-    routes: routes.map((route, index) => ({ ...route, timeBegin: draft.trips[index].timeBegin || '',
-      timeEnd: draft.trips[index].timeEnd || '', points: route.points.map(update) })),
-    points: points.map(update)
-  }
-}
-
 export function scheduledAssignedTrips(routes, startMinutes, isViolation) {
   let cursor = startMinutes, previousStart = null
   return routes.map((route, index) => {

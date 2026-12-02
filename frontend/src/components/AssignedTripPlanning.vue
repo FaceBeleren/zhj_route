@@ -9,27 +9,6 @@
     <p v-if="routes.length && context.participation?.mode === 'SCHEME'" class="muted">当前方案沿用点位扩展中的「{{ context.participation.schemeName }}」。</p>
     <p v-if="routes.length && context.participation?.mode === 'DAY'" class="muted">当前方案来自第{{ context.participation.day }}天的参与点位。</p>
 
-    <button type="button" class="secondary" :disabled="busy" @click="openTimeWindows">修改时间窗</button>
-    <fieldset v-if="timeWindowDraft" :disabled="busy" class="time-window-editor">
-      <legend>修改当前方案时间窗</legend>
-      <p class="muted">保留分组、点序及锁定；不修改点位主数据。同一点多趟共用准入时间。应用后重新推算到达时间，冲突不会自动挪点。清空时间表示不限，结束早于开始表示跨午夜。</p>
-      <div v-for="(trip, index) in timeWindowDraft.trips" :key="index" class="trip-actions">
-        <strong>第{{ index + 1 }}趟</strong>
-        <label>开始 <input v-model="trip.timeBegin" type="time" step="1" /></label>
-        <label>结束 <input v-model="trip.timeEnd" type="time" step="1" /></label>
-      </div>
-      <input v-model.trim="timeWindowQuery" type="search" placeholder="搜索点位时间窗" aria-label="搜索点位时间窗" />
-      <div class="trip-point-details"><table><thead><tr><th>点位</th><th>允许开始</th><th>允许结束</th><th>禁止开始</th><th>禁止结束</th></tr></thead><tbody>
-        <tr v-for="point in visibleWindowPoints" :key="point.facilityId"><td>{{ pointName(point) }}</td>
-          <td><input v-model="point.allowTimeBegin" type="time" step="1" aria-label="允许开始" /></td>
-          <td><input v-model="point.allowTimeEnd" type="time" step="1" aria-label="允许结束" /></td>
-          <td><input v-model="point.barredTimeBegin" type="time" step="1" aria-label="禁止开始" /></td>
-          <td><input v-model="point.barredTimeEnd" type="time" step="1" aria-label="禁止结束" /></td>
-        </tr>
-      </tbody></table></div>
-      <div class="trip-actions"><button type="button" @click="applyTimeWindows">应用并校验</button><button type="button" class="secondary" @click="timeWindowDraft = null">取消</button></div>
-    </fieldset>
-
     <template v-if="!routes.length">
       <fieldset :disabled="busy">
         <legend>本次参与点位</legend>
@@ -172,8 +151,34 @@
         <button type="button" v-if="!context.savedPlan" class="secondary" :disabled="busy" @click="editConfiguration">返回配置</button>
         <button v-if="context.savedPlan" type="button" :disabled="busy || !queue.length" @click="insertNext">{{ busy ? '正在计算道路…' : '插入下一个点' }}</button>
         <button v-if="context.savedPlan" type="button" class="secondary" :disabled="busy || !history.length" @click="undo">回退一个点</button>
+        <button type="button" class="secondary" :disabled="busy || Boolean(tripEditor)" @click="repairTimeWindows">按时间窗修正点序</button>
+        <button v-if="repairing" type="button" class="secondary" @click="controller?.abort()">取消时间窗修正</button>
         <button type="button" :disabled="busy" @click="save">确认保存</button>
       </div>
+      <p class="muted">时间窗修正仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。按道路耗时与作业时长重算所有后续趟次，不自动在点位等待，不保证一定有可行解。</p>
+      <section v-if="timeRepair" class="time-repair-comparison">
+        <h3>时间窗点序修正对比</h3>
+        <p v-if="!timeRepairFresh" class="warning">原路线已变化，本次对比已失效，请重新修正。</p>
+        <table><thead><tr><th>指标</th><th>修正前</th><th>修正后</th></tr></thead><tbody>
+          <tr><td>点位时间窗冲突</td><td>{{ timeRepair.before.conflicts }}</td><td>{{ timeRepair.after.conflicts }}</td></tr>
+          <tr><td>超出趟次时段</td><td>{{ timeRepair.before.tripConflicts }} 趟</td><td>{{ timeRepair.after.tripConflicts }} 趟</td></tr>
+          <tr><td>道路总里程</td><td>{{ formatKm(timeRepair.before.distance) }}</td><td>{{ formatKm(timeRepair.after.distance) }}</td></tr>
+        </tbody></table>
+        <p>检查 {{ timeRepair.evaluations }} 个候选，采用 {{ timeRepair.accepted }} 轮改善。{{ timeRepair.limited ? '已达到搜索上限，当前结果不代表最优。' : '局部搜索已完成，当前结果不代表全局最优。' }}</p>
+        <p v-if="timeRepair.after.conflicts || timeRepair.after.tripConflicts" class="warning">仍有时间冲突，请核对；可调整分趟或出发时间后重算。</p>
+        <details v-for="(leg, index) in timeRepair.afterLegs" :key="index" open>
+          <summary>第{{ index + 1 }}趟 · 点位冲突 {{ timeRepair.beforeLegs[index].violationCount }} → {{ leg.violationCount }}</summary>
+          <p>原顺序：{{ timeRepair.beforeLegs[index].points.map(pointName).join(' → ') }}</p>
+          <p>修正后：{{ leg.points.map(pointName).join(' → ') }}</p>
+          <div class="trip-point-details"><table><thead><tr><th>顺序</th><th>点位</th><th>原到达／离开</th><th>修正后到达／离开</th><th>准入限制</th><th>校验</th></tr></thead><tbody>
+            <tr v-for="(point, position) in leg.points" :key="position"><td>{{ position + 1 }}</td><td>{{ pointName(point) }}</td>
+              <td>{{ timeRepair.beforeLegs[index].points.find(p => String(p.facilityId) === String(point.facilityId) && p.role === point.role)?.arrivalTime }}／{{ timeRepair.beforeLegs[index].points.find(p => String(p.facilityId) === String(point.facilityId) && p.role === point.role)?.departureTime }}</td>
+              <td>{{ point.arrivalTime }}／{{ point.departureTime }}</td><td>{{ point.role === 'MIDDLE' ? pointRestrictionLabel(point) : '场站／途经点' }}</td><td :class="{ warning: point.timeWindowViolation }">{{ point.timeWindowViolation ? '超窗' : '—' }}</td>
+            </tr>
+          </tbody></table></div>
+        </details>
+        <div class="trip-actions"><button type="button" :disabled="busy || Boolean(tripEditor) || !timeRepair.improved || !timeRepairFresh" @click="applyTimeRepair">应用修正点序</button><button type="button" class="secondary" :disabled="busy" @click="timeRepair = null">关闭对比，保留当前路线</button></div>
+      </section>
       <details v-if="context.savedPlan" open>
         <summary>插入顺序 · 待插入 {{ queue.length }} 点 · 已插入 {{ history.length }} 点</summary>
         <ol class="insertion-queue">
@@ -188,7 +193,7 @@
       <div class="flow-actual-distance-grid trip-mileage">
         <PlannedMileageCard :mileage="mileage" note="按每趟所选起终点统计。" />
       </div>
-      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。配置时间仅用于点位归属；下方预计行程仍按整体出发时间连续计算。</p>
+      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。各趟按配置开始时间及上一趟结束时间中较晚者出发，预计行程包含道路行驶与作业时间。</p>
       <p v-if="disconnectedTrips.length" class="warning">第{{ disconnectedTrips.join('、') }}趟的起点与上一趟终点不同，趟间接驳道路未计入总里程。</p>
       <div class="trip-actions trip-tabs">
         <button type="button" class="secondary" :class="{ active: resultTripId === null }" @click="resultTripId = null">全部趟次</button>
@@ -235,8 +240,9 @@ import ManualRouteTest from './ManualRouteTest.vue'
 import PlannedMileageCard from './PlannedMileageCard.vue'
 import TripGroupingPlot from './TripGroupingPlot.vue'
 import { summarizeSingleTripMileage } from '../singleTripDetours.js'
-import { buildAssignedTripSavePayload, applyAssignedTimeWindows, scheduledAssignedTrips, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
+import { buildAssignedTripSavePayload, scheduledAssignedTrips, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
+import { repairAssignedTripOrder } from '../assignedTripTimeRepair.js'
 import { balanceTripLoads } from '../tripLoadBalancing.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
@@ -299,9 +305,9 @@ const activeSelection = computed(() => editedTrip.value?.indices || selectedRema
 const visiblePoints = computed(() => context.points.map((point, index) => ({ point, index })).filter(({ point, index }) =>
   (editedTrip.value || !assignedIndices.value.has(index)) && pointName(point).toLowerCase().includes(query.value.toLowerCase())))
 
-const timeWindowDraft = ref(null)
-const timeWindowQuery = ref('')
-const visibleWindowPoints = computed(() => (timeWindowDraft.value?.points || []).filter(point => pointName(point).toLowerCase().includes(timeWindowQuery.value.toLowerCase())))
+const timeRepair = ref(null)
+const repairing = ref(false)
+const timeRepairFresh = computed(() => timeRepair.value?.baseline === routes.value && timeRepair.value?.signature === JSON.stringify(routes.value))
 const scheduled = computed(() => scheduledAssignedTrips(routes.value, context.startMinutes, context.isViolation))
 const mileage = computed(() => summarizeSingleTripMileage(scheduled.value))
 const disconnectedTrips = computed(() => routes.value.flatMap((route, index) => {
@@ -634,41 +640,31 @@ function saveEditorCopy(payload) {
   save()
 }
 
-function openTimeWindows() {
-  const rows = routes.value.length ? routes.value : trips.value
-  const unique = new Map()
-  const candidates = [...context.points, ...routes.value.flatMap(route => route.points.filter(point => point.role === 'MIDDLE'))]
-  candidates.forEach(point => unique.set(String(point.facilityId), { ...point }))
-  timeWindowDraft.value = { trips: rows.map(trip => ({ id: trip.id, timeBegin: trip.timeBegin || '', timeEnd: trip.timeEnd || '' })), points: [...unique.values()] }
-  timeWindowQuery.value = ''
-  error.value = ''
+function repairTimeWindows() {
+  timeRepair.value = null
+  const baseline = routes.value
+  const signature = JSON.stringify(baseline)
+  return run('正在按现有时间窗修正趟内点序…', async signal => {
+    repairing.value = true
+    try {
+      const result = await repairAssignedTripOrder({ routes: baseline, startMinutes: context.startMinutes,
+        isViolation: context.isViolation, resolveRoad: context.resolveRoad, options: context.options, signal,
+        onProgress: progress => { status.value = `时间窗修正：已检查 ${progress.evaluations} 个候选，采用 ${progress.accepted} 轮改善。` } })
+      if (signal.aborted) return
+      timeRepair.value = { ...result, baseline, signature }
+      status.value = result.improved ? '修正对比已生成，原路线保留；请查看对比后应用。'
+        : result.before.conflicts || result.before.tripConflicts ? '本次搜索未找到更好的可用点序，原路线保留。' : '当前路线未发现时间窗冲突，无需修正。'
+    } finally { repairing.value = false }
+  })
 }
 
-function applyTimeWindows() {
-  try {
-    const generated = routes.value.length > 0
-    const rows = generated ? routes.value : trips.value.map(trip => ({ ...trip, points: [] }))
-    const result = applyAssignedTimeWindows(rows, context.points, timeWindowDraft.value)
-    context.points = result.points
-    // Keep source points in sync so changing participation scope retains overrides.
-    const overrides = new Map(result.points.map(point => [String(point.facilityId), point]))
-    sourceContext.points.forEach(point => {
-      const updated = overrides.get(String(point.facilityId))
-      if (updated) ['allowTimeBegin', 'allowTimeEnd', 'barredTimeBegin', 'barredTimeEnd'].forEach(key => { point[key] = updated[key] })
-    })
-    if (generated) routes.value = result.routes
-    trips.value.forEach((trip, index) => {
-      if (result.routes[index]) { trip.timeBegin = result.routes[index].timeBegin; trip.timeEnd = result.routes[index].timeEnd }
-    })
-    history.value = []
-    balanceResult.value = balanceUndo.value = null
-    timeWindowDraft.value = null
-    error.value = ''
-    const conflicts = scheduled.value.reduce((sum, leg) => sum + leg.violationCount, 0)
-    const tripConflicts = scheduled.value.filter(leg => leg.tripTimeViolation).length
-    status.value = generated ? `时间窗已应用，保留原分组与点序；点位冲突 ${conflicts} 处，趟次超时 ${tripConflicts} 趟。点击确认保存写入方案。`
-      : '时间窗已应用，保留现有分组和锁定；可生成路线校验实际到达时间。'
-  } catch (cause) { error.value = cause.message }
+function applyTimeRepair() {
+  const result = timeRepair.value
+  if (!result || !timeRepairFresh.value) { error.value = '原路线已变化，请重新执行时间窗修正。'; return }
+  routes.value = applyAssignedTripOrderResult(routes.value, { routes: result.routes })
+  history.value = []
+  timeRepair.value = null
+  status.value = '已应用时间窗点序修正；点击确认保存写入方案。'
 }
 
 function editConfiguration() {
@@ -680,7 +676,6 @@ function editConfiguration() {
 }
 
 function save() {
-  if (timeWindowDraft.value) { error.value = '请先应用或取消时间窗修改。'; return }
   emit('save', buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value))
 }
 
