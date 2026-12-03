@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assignedRepairMoves, repairAssignedTripOrder } from '../src/assignedTripTimeRepair.js'
+import { assignedRepairMoves, assignedTripRepairSignature, assignedTripRepairStates, repairAssignedTripOrder } from '../src/assignedTripTimeRepair.js'
 import { applyAssignedTripOrderResult, buildAssignedTripSavePayload } from '../src/assignedTripPlanning.js'
 
 const segment = (distance = 100, durationMinutes = 5) => ({ distance, durationMinutes, pathSource: 'OD_CACHE', path: [{ longitude: 1, latitude: 1 }, { longitude: 2, latitude: 2 }] })
@@ -200,4 +200,69 @@ test('迟到的相邻同窗组也能整体前移，各子点时间窗仍分别�
   assert.equal(result.after.conflicts, 0)
   assert.equal(result.blockMoves, 1)
   assert.deepEqual(result.routes[0].points.map(p => p.facilityId), [1, 2, 3, 10, 9])
+})
+
+
+test('逐趟修正只评估当前趟，不因后趟新增冲突拒绝当前趟改善，也不调后趟顺序', async () => {
+  const first = route([point(2, { allowTimeBegin: '07:00', allowTimeEnd: '09:00' }), point(3, { operationDurationMinutes: 60 })])
+  const second = route([point(4, { allowTimeBegin: '07:20', allowTimeEnd: '07:25' }), point(5, { allowTimeBegin: '07:20', allowTimeEnd: '07:30' })], { id: 2 })
+  const result = await repairAssignedTripOrder({ ...config([first, second]), tripIndex: 0, resolveRoad: async () => ({ segments: [segment(200, 10)] }) })
+  assert.equal(result.tripIndex, 0)
+  assert.equal(result.beforeLegs.length, 1)
+  assert.equal(result.afterLegs.length, 1)
+  assert.equal(result.before.conflicts, 1)
+  assert.equal(result.after.conflicts, 0)
+  assert.deepEqual(result.routes[0].points.map(p => p.facilityId), [1, 3, 2, 9])
+  assert.deepEqual(result.routes[1], second)
+  assert.ok(result.moves.every(move => move.tripIndex === 0))
+})
+
+test('前趟有冲突且未确认时阻止下一趟，预览不算确认；无冲突前趟自动放行', async () => {
+  const first = route([point(2, { allowTimeBegin: '07:00' }), point(3, { operationDurationMinutes: 60 })])
+  const second = route([point(4)], { id: 2 })
+  const rows = [first, second]
+  assert.equal(assignedTripRepairStates(rows, 360, violation)[1].canRepair, false)
+  await assert.rejects(repairAssignedTripOrder({ ...config(rows), tripIndex: 1 }), /先修正并确认第1趟/)
+  await repairAssignedTripOrder({ ...config(rows), tripIndex: 0 })
+  assert.equal(assignedTripRepairStates(rows, 360, violation)[1].canRepair, false)
+  const clean = [route([point(2)]), second]
+  assert.equal(assignedTripRepairStates(clean, 360, violation)[1].canRepair, true)
+  const result = await repairAssignedTripOrder({ ...config(clean), tripIndex: 1 })
+  assert.equal(result.tripIndex, 1)
+})
+
+test('本趟确认后接续其结束时间修下一趟，保存重开保留确认，前趟时间变化使后续确认失效', async () => {
+  const rows = [route([point(2, { allowTimeBegin: '07:00' }), point(3, { operationDurationMinutes: 60 })]), route([point(4, { allowTimeBegin: '08:00' })], { id: 2 })]
+  // Explicit confirmation may acknowledge residual conflicts; it does not erase them.
+  rows[0].timeWindowRepairConfirmation = assignedTripRepairSignature(rows, 360, 0)
+  const states = assignedTripRepairStates(rows, 360, violation)
+  assert.equal(states[0].confirmed, true)
+  assert.equal(states[0].conflicts, 1)
+  assert.equal(states[1].canRepair, true)
+  const result = await repairAssignedTripOrder({ ...config(rows), tripIndex: 1, maxEvaluations: 0 })
+  assert.equal(result.beforeLegs[1].points[0].arrivalTime, result.beforeLegs[0].points.at(-1).departureTime)
+  const { scheduledAssignedTrips } = await import('../src/assignedTripPlanning.js')
+  const legs = scheduledAssignedTrips(rows, 360, violation)
+  const payload = buildAssignedTripSavePayload(legs, { capacityKg: 1000, points: [] }, [], [])
+  assert.equal(payload.routes[0].timeWindowRepairConfirmation, rows[0].timeWindowRepairConfirmation)
+  const reloaded = payload.routes.map((route, index) => ({ ...route, id: index + 100, segments: route.roadSegments }))
+  assert.equal(assignedTripRepairStates(reloaded, 360, violation)[0].confirmed, true)
+  assert.equal(assignedTripRepairStates(reloaded, 360, violation)[1].canRepair, true)
+  reloaded[1].timeWindowRepairConfirmation = assignedTripRepairSignature(reloaded, 360, 1)
+  reloaded[0].segments[0].durationMinutes += 2
+  assert.equal(assignedTripRepairStates(reloaded, 360, violation)[0].confirmed, false)
+  assert.equal(assignedTripRepairStates(reloaded, 360, violation)[1].confirmed, false)
+  assert.equal(assignedTripRepairStates(reloaded, 360, violation)[1].canRepair, false)
+  assert.equal(assignedTripRepairStates(rows, 350, violation)[0].confirmed, false)
+})
+
+test('修正后趟只调整该趟，已确认前趟保留；无效趟号被拒绝', async () => {
+  const first = route([point(40)])
+  const second = route([point(2, { allowTimeBegin: '07:00' }), point(3, { operationDurationMinutes: 60 })], { id: 2 })
+  const result = await repairAssignedTripOrder({ ...config([first, second]), tripIndex: 1 })
+  assert.deepEqual(result.routes[0], first)
+  assert.deepEqual(result.routes[1].points.map(p => p.facilityId), [1, 3, 2, 9])
+  assert.equal(result.after.conflicts, 0)
+  assert.ok(result.moves.every(move => move.tripIndex === 1))
+  await assert.rejects(repairAssignedTripOrder({ ...config([first, second]), tripIndex: 2 }), /有效趟次/)
 })

@@ -16,6 +16,7 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
     timeEnd: leg.timeEnd,
     targetLoadKg: leg.targetLoadKg,
     lockedFacilityIds: leg.lockedFacilityIds,
+    timeWindowRepairConfirmation: leg.timeWindowRepairConfirmation,
     routeName: `第${leg.no}趟`,
     pointCount: leg.pointCount,
     estimatedWeightKg: leg.weightKg,
@@ -235,6 +236,7 @@ export function scheduledAssignedTrips(routes, startMinutes, isViolation) {
     return { ...leg, no: index + 1,
       weightKg: leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0),
       acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd,
-      targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds }
+      targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds,
+      timeWindowRepairConfirmation: route.timeWindowRepairConfirmation }
   })
 }

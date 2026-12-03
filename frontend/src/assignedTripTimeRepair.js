@@ -92,12 +92,42 @@ function better(next, previous) {
   return next.distance < previous.distance - 1
 }
 
+// Persist only a timing fingerprint, so confirmation survives a saved version's new DB IDs.
+export function assignedTripRepairSignature(routes, startMinutes, tripIndex) {
+  return JSON.stringify([Number(startMinutes), routes.slice(0, tripIndex + 1).map(route => [
+    route.points.map(point => [String(point.facilityId), point.role, Number(point.longitude), Number(point.latitude),
+      Number(point.operationDurationMinutes || 0), windowKey(point)]),
+    (route.roadSegments || route.segments).map(segment => [Number(segment.distance), Number(segment.durationMinutes)])
+  ])])
+}
+
+export function assignedTripRepairStates(routes, startMinutes, isViolation) {
+  const legs = scheduledAssignedTrips(routes, startMinutes, isViolation)
+  let blockedBy = null
+  return legs.map((leg, index) => {
+    const confirmed = routes[index].timeWindowRepairConfirmation === assignedTripRepairSignature(routes, startMinutes, index)
+    const state = { index, confirmed, conflicts: leg.violationCount, canRepair: blockedBy == null, blockedBy,
+      startTime: leg.points[0].arrivalTime, endTime: leg.points.at(-1).departureTime }
+    if (blockedBy == null && leg.violationCount && !confirmed) blockedBy = index
+    return state
+  })
+}
+
 export async function repairAssignedTripOrder({ routes, startMinutes, isViolation, resolveRoad, options,
-  signal, onProgress = () => {}, maxEvaluations = 3000, timeLimitMs = 120000 }) {
+  tripIndex = null, signal, onProgress = () => {}, maxEvaluations = 3000, timeLimitMs = 120000 }) {
   const check = () => { if (signal?.aborted) throw new DOMException('已取消，原路线保留', 'AbortError') }
   const baseline = clone(routes)
+  if (tripIndex != null && (!Number.isInteger(tripIndex) || tripIndex < 0 || tripIndex >= baseline.length)) throw new Error('请选择有效趟次。')
+  const prefix = rows => tripIndex == null ? rows : rows.slice(0, tripIndex + 1)
+  const timed = rows => scheduledAssignedTrips(prefix(rows), startMinutes, isViolation)
+  const metricsFor = legs => assignedRepairMetrics(tripIndex == null ? legs : [legs[tripIndex]], isViolation)
+  if (tripIndex != null) {
+    const earlier = timed(baseline).slice(0, tripIndex).findIndex((leg, index) => leg.violationCount
+      && baseline[index].timeWindowRepairConfirmation !== assignedTripRepairSignature(baseline, startMinutes, index))
+    if (earlier >= 0) throw new Error(`请先修正并确认第${earlier + 1}趟。`)
+  }
   const cache = new Map()
-  baseline.forEach(route => {
+  prefix(baseline).forEach(route => {
     const segments = route.roadSegments || route.segments
     if (route.points?.length < 2 || segments?.length !== route.points.length - 1 || segments.some(segment => !validSegment(segment)))
       throw new Error('时间窗修正需要完整的道路里程、耗时与折线数据，请先生成道路路线。')
@@ -127,16 +157,16 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
       durationMinutes: travel + operation, totalDurationMinutes: travel + operation, planningTotalDurationMinutes: travel + operation, displayTotalDurationMinutes: travel + operation }
   }
   check()
-  const beforeLegs = scheduledAssignedTrips(baseline, startMinutes, isViolation)
-  const before = assignedRepairMetrics(beforeLegs, isViolation)
+  const beforeLegs = timed(baseline)
+  const before = metricsFor(beforeLegs)
   let current = baseline, currentMetrics = before, evaluations = 0, accepted = 0, limited = false
   const moves = []
   let blockMoves = 0
   const started = Date.now()
   search: while (currentMetrics.conflicts) {
     let best, bestMetrics = currentMetrics, bestMove
-    const currentLegs = scheduledAssignedTrips(current, startMinutes, isViolation)
-    for (const phase of ['BLOCK', 'CONFLICT', 'OTHER']) for (let r = 0; r < current.length; r++) {
+    const currentLegs = timed(current)
+    for (const phase of ['BLOCK', 'CONFLICT', 'OTHER']) for (const r of (tripIndex == null ? current.map((_, index) => index) : [tripIndex])) {
       for (const move of assignedRepairMoves(current[r], currentLegs[r], isViolation, phase)) {
         check()
         if (evaluations >= maxEvaluations || Date.now() - started >= timeLimitMs) {
@@ -148,8 +178,8 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
         }
         const candidate = [...current]
         candidate[r] = await roadRoute(current[r], move.points)
-        const legs = scheduledAssignedTrips(candidate, startMinutes, isViolation)
-        const metrics = assignedRepairMetrics(legs, isViolation)
+        const legs = timed(candidate)
+        const metrics = metricsFor(legs)
         evaluations++
         const improves = better(metrics, bestMetrics)
         if (improves) {
@@ -174,6 +204,6 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
     moves.push(bestMove); if (bestMove.count > 1) blockMoves++
   }
   check()
-  return { routes: current, beforeLegs, afterLegs: scheduledAssignedTrips(current, startMinutes, isViolation),
+  return { routes: current, beforeLegs, afterLegs: timed(current), tripIndex,
     before, after: currentMetrics, evaluations, accepted, blockMoves, moves, limited, improved: accepted > 0 }
 }
