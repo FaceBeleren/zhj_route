@@ -64,3 +64,37 @@ test('新增路段失效或取消时不回退直线，也不修改原方案', as
   await assert.rejects(road(rows[0].points, {}, controller.signal), { name: 'AbortError' })
   assert.deepEqual(rows, original)
 })
+
+
+test('选点自动调整即使返回07:44的重算道路，左右对比仍保留原方案07:38出发', async () => {
+  const { adjustSelectedOnce } = await import('../src/selectedPointAdjustment.js')
+  const rows = fixture(), legs = scheduledAssignedTrips(rows, 360, violation)
+  const payload = buildAssignedTripSavePayload(legs, { capacityKg: 1000, points: [] }, [], [])
+  const draft = createManualDraft({ routes: payload.routes })
+  const original = structuredClone(draft), calls = []
+  const resolveRoad = createAssignedTripEditorRoad(rows, async points => {
+    calls.push(points.map(p => p.facilityId)); return { segments: [segment(points[0], points[1], 10)] }
+  })
+  const result = await adjustSelectedOnce({ draft, selectedTokens: [draft.routes[1].points[2].manualToken], options: { plannedStartTime: '06:00' },
+    resolveSelection: async routes => {
+      const changed = structuredClone(routes)
+      const [selected] = changed[1].points.splice(2, 1); changed[1].points.splice(1, 0, selected)
+      changed[1].points.forEach((point, index) => { point.order = point.orderNum = index + 1 })
+      // This is the previously missed path: the response re-times every trip,
+      // adding 3 minutes to both edges of trip 1 (07:38 becomes 07:44).
+      const roads = route => ({ points: route.points, segments: route.points.slice(1).map((point, index) =>
+        segment(route.points[index], point, Number(route.roadSegments[index].durationMinutes) + 3)) })
+      return { routes: changed, originalRoads: routes.map(roads), adjustedRoads: changed.map(roads) }
+    }, resolveRoad, buildSchedules: result => assignedTripEditorSchedules(result, 360, violation), isViolation: violation })
+  const comparison = result.comparison.scenarios[0]
+  assert.equal(comparison.generated.result.routes[1].points[0].comparisonArrivalTime, '07:38')
+  assert.equal(comparison.manual.result.routes[1].points[0].comparisonArrivalTime, '07:38')
+  assert.equal(comparison.generated.result.routes[1].points[1].comparisonArrivalTime, '08:30')
+  assert.equal(comparison.generated.result.routes[1].points[1].timeWindowViolation, false)
+  assert.deepEqual(comparison.generated.result.routes[0].segments.map(s => s.durationMinutes), [30, 30])
+  assert.deepEqual(comparison.manual.result.routes[0].segments.map(s => s.durationMinutes), [30, 30])
+  assert.deepEqual(calls, [[3, 5], [5, 4], [4, 3]])
+  assert.deepEqual(draft, original)
+  const applied = applyAssignedTripOrderResult(rows, comparison.manual.result)
+  assert.equal(scheduledAssignedTrips(applied, 360, violation)[1].points[0].arrivalTime, '07:38')
+})

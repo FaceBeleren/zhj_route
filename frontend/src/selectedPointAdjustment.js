@@ -5,7 +5,7 @@ export const adjustablePoint = point => !['START', 'END'].includes(point.role) &
 const key = result => JSON.stringify(result.routes.map(route => route.points.map(point => point.manualToken)))
 const better = (a, b) => a.distance < b.distance - 1 || (Math.abs(a.distance - b.distance) < 1 && a.duration < b.duration - 0.01)
 
-export async function adjustSelectedOnce({ draft, selectedTokens, options, resolveSelection, buildSchedules, isViolation, signal, onProgress = () => {} }) {
+export async function adjustSelectedOnce({ draft, selectedTokens, options, resolveSelection, resolveRoad, buildSchedules, isViolation, signal, onProgress = () => {} }) {
   const baseline = clone(draft)
   const check = () => { if (signal?.aborted) throw new DOMException('已取消，编辑内容保留', 'AbortError') }
   check();onProgress({ stage: 'SINGLE_PASS', message: '正在一次重插所选点；只计算完整路线，不计算每日排班', best: null })
@@ -16,7 +16,15 @@ export async function adjustSelectedOnce({ draft, selectedTokens, options, resol
   const roadKey = points => JSON.stringify(points.map(p => [p.manualToken, p.longitude, p.latitude]))
   const roads = new Map([...response.originalRoads, ...response.adjustedRoads].map(road => [roadKey(road.points), road]))
   const comparison = await buildManualComparison({ original: baseline, draft: candidate, options, scheduleDays: [],
-    resolveRoad: async points => { check();const road = roads.get(roadKey(points));if(!road)throw new Error('完整路线道路结果缺失');return road },
+    resolveRoad: async points => {
+      check()
+      // Assigned-trip editors preserve accepted directed-edge times; server-side
+      // selection supplies the new order, not a replacement for the original clock.
+      if (resolveRoad) { const road = await resolveRoad(points, options, signal); check(); return road }
+      const road = roads.get(roadKey(points))
+      if (!road) throw new Error('完整路线道路结果缺失')
+      return road
+    },
     buildSchedules, isViolation, onProgress: message => onProgress({ stage: 'SINGLE_PASS', message }) })
   check()
   const full = comparison.scenarios[0], improved = better(full.manual, full.generated)

@@ -232,7 +232,7 @@
     </template>
     <ManualRouteTest v-if="tripEditor" :result="tripEditor.result" :options="context.options" :title="'趟次分组方案'"
       :initial-route-no="tripEditor.routeNo" :initial-adjustment-mode="tripEditor.mode" :initial-select-all="tripEditor.mode === 'selected'"
-      :apply-result="applyTripEditor" :resolve-road="tripEditor.resolveRoad" :resolve-selection="context.resolveSelection"
+      :apply-result="applyTripEditor" :resolve-road="tripEditor.resolveRoad" :comparison-road="tripEditor.resolveRoad" :resolve-selection="context.resolveSelection"
       :resolve-exact="context.resolveExact" :build-schedules="buildEditorSchedules" :is-violation="context.isViolation"
       @close="tripEditor = null" @save="saveEditorCopy" />
   </section>

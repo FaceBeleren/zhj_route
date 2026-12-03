@@ -113,7 +113,7 @@ import { optimizeTwoOpt } from '../twoOptAdjustment.js'
 import { adjustablePoint, adjustSelectedOnce } from '../selectedPointAdjustment.js'
 import { exactOrderUnavailableReason, exactSegmentLimit, optimizeExactRoute } from '../exactRouteAdjustment.js'
 
-const props = defineProps({ initialAdjustmentMode: { type: String, default: 'manual' }, initialSelectAll: { type: Boolean, default: false }, singleTripMode: { type: Boolean, default: false }, result: Object, options: Object, saveContext: Object, applyResult: Function, baseStage: { type: Boolean, default: false }, scheduleDays: { type: Array, default: () => [] }, title: String, initialRouteNo: Number, resolveRoad: Function, resolveSelection: Function, resolveExact: Function, buildSchedules: Function, isViolation: Function })
+const props = defineProps({ initialAdjustmentMode: { type: String, default: 'manual' }, initialSelectAll: { type: Boolean, default: false }, singleTripMode: { type: Boolean, default: false }, result: Object, options: Object, saveContext: Object, applyResult: Function, baseStage: { type: Boolean, default: false }, scheduleDays: { type: Array, default: () => [] }, title: String, initialRouteNo: Number, resolveRoad: Function, resolveSelection: Function, comparisonRoad: Function, resolveExact: Function, buildSchedules: Function, isViolation: Function })
 const emit = defineEmits(['close', 'save'])
 const original = createManualDraft(props.result)
 const draft = ref(createManualDraft(props.result))
@@ -181,7 +181,7 @@ async function optimizeSelection() {
   autoTimer = setInterval(() => { autoElapsed.value = Date.now() - started }, 1000)
   try {
     const result = await adjustSelectedOnce({ draft: before, selectedTokens: [...selectedTokens.value], options: props.options,
-      resolveSelection: props.resolveSelection, buildSchedules: props.buildSchedules, isViolation: props.isViolation, signal: autoController.signal,
+      resolveSelection: props.resolveSelection, resolveRoad: props.comparisonRoad, buildSchedules: props.buildSchedules, isViolation: props.isViolation, signal: autoController.signal,
       onProgress: value => { if (id === requestId) { autoProgress.value = value; progress.value = value.message } } })
     if (id !== requestId) return
     comparison.value = result.comparison; selectedComparison.value = true; scenarioIndex.value = 0; calculationId.value++
