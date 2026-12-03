@@ -99,7 +99,7 @@ test('准入窗只看到达：08:52到达09:06离开不超窗，仍计作业耗�
   assert.equal(result.before.severity, 1)
 })
 
-test('只有离开越过准入窗不触发调序，但整趟作业超时仍单独提示', async () => {
+test('只有离开越过准入窗不触发调序，整趟结束超过分配时段也不算冲突', async () => {
   const rows = [route([point(2, { allowTimeBegin: '08:00', allowTimeEnd: '09:00', operationDurationMinutes: 14 })],
     { timeBegin: '08:47', timeEnd: '10:00' })]
   const result = await repairAssignedTripOrder({ ...config(rows), startMinutes: 527, resolveRoad: async () => { throw new Error('不应调序') } })
@@ -108,7 +108,8 @@ test('只有离开越过准入窗不触发调序，但整趟作业超时仍单�
   assert.equal(result.improved, false)
   const late = await repairAssignedTripOrder({ ...config([{ ...rows[0], timeEnd: '09:00' }]), startMinutes: 527 })
   assert.equal(late.before.conflicts, 0)
-  assert.equal(late.before.tripConflicts, 1)
+  assert.equal(late.before.conflicts, 0)
+  assert.equal(late.evaluations, 0)
 })
 
 
@@ -178,7 +179,7 @@ test('整组转移也受取消和候选上限限制，不改原路线或返回�
 test('后面趟次的同窗组优先于前趟正常点，一次点击连续修正两个临时组', async () => {
   const first = route([point(40), point(41), point(42)], { timeBegin: '04:00', timeEnd: '05:00' })
   const time = { allowTimeBegin: '05:00', allowTimeEnd: '07:00', operationDurationMinutes: 1 }
-  const second = route([point(2, time), point(3, time), point(10, { operationDurationMinutes: 20 }), point(11, { operationDurationMinutes: 20 })], { id: 2, timeBegin: '04:20', timeEnd: '08:00' })
+  const second = route([point(2, time), point(3, time), point(10, { operationDurationMinutes: 60 }), point(11, { operationDurationMinutes: 60 })], { id: 2, timeBegin: '04:20', timeEnd: '08:00' })
   const thirdTime = { allowTimeBegin: '08:00', allowTimeEnd: '10:00', operationDurationMinutes: 1 }
   const third = route([point(4, thirdTime), point(5, thirdTime), point(12, { operationDurationMinutes: 30 }), point(13, { operationDurationMinutes: 30 })], { id: 3, timeBegin: '07:00', timeEnd: '11:00' })
   const progress = []

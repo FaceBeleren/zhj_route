@@ -79,7 +79,6 @@ export function* assignedRepairMoves(route, leg, isViolation, phase = 'ALL') {
 export function assignedRepairMetrics(legs, isViolation) {
   return {
     conflicts: legs.reduce((sum, leg) => sum + leg.violationCount, 0),
-    tripConflicts: legs.filter(leg => leg.tripTimeViolation).length,
     severity: legs.reduce((sum, leg) => sum + leg.points.filter(p => p.role === 'MIDDLE' && p.timeWindowViolation)
       .reduce((value, p) => value + windowDeviation(p, p.arrivalMinutes, isViolation), 0), 0),
     distance: legs.reduce((sum, leg) => sum + leg.distance, 0)
@@ -87,9 +86,8 @@ export function assignedRepairMetrics(legs, isViolation) {
 }
 
 function better(next, previous) {
-  // Do not improve one kind of constraint at the expense of the other.
-  if (next.conflicts > previous.conflicts || next.tripConflicts > previous.tripConflicts) return false
-  if (next.conflicts < previous.conflicts || next.tripConflicts < previous.tripConflicts) return true
+  if (next.conflicts > previous.conflicts) return false
+  if (next.conflicts < previous.conflicts) return true
   if (next.severity !== previous.severity) return next.severity < previous.severity
   return next.distance < previous.distance - 1
 }
@@ -135,7 +133,7 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
   const moves = []
   let blockMoves = 0
   const started = Date.now()
-  search: while (currentMetrics.conflicts || currentMetrics.tripConflicts) {
+  search: while (currentMetrics.conflicts) {
     let best, bestMetrics = currentMetrics, bestMove
     const currentLegs = scheduledAssignedTrips(current, startMinutes, isViolation)
     for (const phase of ['BLOCK', 'CONFLICT', 'OTHER']) for (let r = 0; r < current.length; r++) {
@@ -160,12 +158,12 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
           bestMove = { ...detail, tripIndex: r }
         }
         const constraintImprovement = improves && (metrics.conflicts < currentMetrics.conflicts
-          || metrics.tripConflicts < currentMetrics.tripConflicts || metrics.severity < currentMetrics.severity)
+          || metrics.severity < currentMetrics.severity)
         if (constraintImprovement) {
           current = best; currentMetrics = bestMetrics; accepted++
           moves.push(bestMove); if (bestMove.count > 1) blockMoves++
         }
-        onProgress({ evaluations, accepted, blockMoves, candidateSize: move.count, conflicts: currentMetrics.conflicts, tripConflicts: currentMetrics.tripConflicts })
+        onProgress({ evaluations, accepted, blockMoves, candidateSize: move.count, conflicts: currentMetrics.conflicts })
         await new Promise(resolve => setTimeout(resolve, 0))
         // Use the first verified time improvement immediately, then repair the next conflict.
         if (constraintImprovement) continue search

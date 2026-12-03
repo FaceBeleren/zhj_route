@@ -65,7 +65,7 @@
         <button type="button" class="secondary" :disabled="busy" @click="setTripCount">设置趟数</button>
         <button type="button" class="secondary" :disabled="busy" @click="addTrip">增加一趟</button>
       </div>
-      <p class="muted">逐趟填写起止时间后自动分配。受时间限制的点优先归入趟次顺序中最早可收的一趟，后续位置分组及装载调整也遵守此规则。时间分配后的点默认锁定本趟，直到手动取消。重新点击时间分配会校正未锁定受限点的归属并重新锁定；保留锁定点及重复收运点，无时间限制的点留待位置分组。趟次包含开始、不包含结束时刻；作业可恰好收完但不能在结束时刻开始。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
+      <p class="muted">逐趟填写点位分配时段后自动分配；该时段不限制生成后的车辆行程时间。受时间限制的点优先归入趟次顺序中最早可收的一趟，后续位置分组及装载调整也遵守此规则。时间分配后的点默认锁定本趟，直到手动取消。重新点击时间分配会校正未锁定受限点的归属并重新锁定；保留锁定点及重复收运点，无时间限制的点留待位置分组。趟次包含开始、不包含结束时刻；作业可恰好收完但不能在结束时刻开始。结束早于开始表示跨午夜。此处仅按时间段归属，不保证道路行驶后准时收运。</p>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssign">按时间自动分配</button>
       <button type="button" class="secondary" :disabled="busy" @click="autoAssignLocation">按位置分配剩余点</button>
       <p class="muted">位置分组以各趟现有收运点为基础，按经纬度距离聚类；保留已有分组，遵守点位时间限制。空趟自动选择分散的种子点；缺坐标或无法匹配的点保留待分配。初始分组不计算道路里程，也不限制载重；可随后点击装载调整按钮。</p>
@@ -109,8 +109,9 @@
           </div>
           <div class="trip-actions">
             <label v-if="balanceMode === 'CUSTOM'">目标重量 kg <input v-model.number="editedTrip.targetLoadKg" type="number" min="0" :max="context.capacityKg" /></label>
-            <label>开始时间 <input v-model="editedTrip.timeBegin" type="time" /></label>
-            <label>结束时间 <input v-model="editedTrip.timeEnd" type="time" /></label>
+            <label>点位分配开始 <input v-model="editedTrip.timeBegin" type="time" /></label>
+            <label>点位分配结束 <input v-model="editedTrip.timeEnd" type="time" /></label>
+            <small class="muted">此时段仅用于点位落入本趟的分配判断，不是车辆发车、返场时间。生成路线从岗位分配的首趟发车时间起连续计算，不受此时段限制。</small>
           </div>
           <div class="trip-actions waypoint-entry">
             <strong>坐标途经点（BD-09）</strong>
@@ -161,12 +162,11 @@
         <p v-if="!timeRepairFresh" class="warning">原路线已变化，本次对比已失效，请重新修正。</p>
         <table><thead><tr><th>指标</th><th>修正前</th><th>修正后</th></tr></thead><tbody>
           <tr><td>点位时间窗冲突</td><td>{{ timeRepair.before.conflicts }}</td><td>{{ timeRepair.after.conflicts }}</td></tr>
-          <tr><td>超出趟次时段</td><td>{{ timeRepair.before.tripConflicts }} 趟</td><td>{{ timeRepair.after.tripConflicts }} 趟</td></tr>
           <tr><td>道路总里程</td><td>{{ formatKm(timeRepair.before.distance) }}</td><td>{{ formatKm(timeRepair.after.distance) }}</td></tr>
         </tbody></table>
         <p>检查 {{ timeRepair.evaluations }} 个候选，采用 {{ timeRepair.accepted }} 轮改善（整组挪动 {{ timeRepair.blockMoves }} 次）。{{ timeRepair.limited ? '已达到搜索上限，当前结果不代表最优。' : '局部搜索已完成，当前结果不代表全局最优。' }}</p>
         <details v-if="timeRepair.moves?.some(move => move.count > 1)"><summary>查看临时整组挪动记录</summary><ol><li v-for="(move, index) in timeRepair.moves.filter(move => move.count > 1)" :key="index">第{{ move.tripIndex + 1 }}趟：{{ move.facilityNames.join('、') }}，从行程第{{ move.from + 1 }}位起挪到第{{ move.to + 1 }}位起（组内顺序不变）。</li></ol></details>
-        <p v-if="timeRepair.after.conflicts || timeRepair.after.tripConflicts" class="warning">仍有时间冲突，请核对；可调整分趟或出发时间后重算。</p>
+        <p v-if="timeRepair.after.conflicts" class="warning">仍有时间冲突，请核对；可调整分趟或出发时间后重算。</p>
         <details v-for="(leg, index) in timeRepair.afterLegs" :key="index" open>
           <summary>第{{ index + 1 }}趟 · 点位冲突 {{ timeRepair.beforeLegs[index].violationCount }} → {{ leg.violationCount }}</summary>
           <p>原顺序：{{ timeRepair.beforeLegs[index].points.map(pointName).join(' → ') }}</p>
@@ -194,7 +194,7 @@
       <div class="flow-actual-distance-grid trip-mileage">
         <PlannedMileageCard :mileage="mileage" note="按每趟所选起终点统计。" />
       </div>
-      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。各趟按配置开始时间及上一趟结束时间中较晚者出发，预计行程包含道路行驶与作业时间。</p>
+      <p class="muted">请用上移、下移调整整趟。每趟保留自己的起终点。第一趟从岗位分配中的首趟发车时间出发，后续趟接续上一趟结束时间；预计行程包含道路行驶与作业时间，点位分配时段不参与行程时间限制。</p>
       <p v-if="disconnectedTrips.length" class="warning">第{{ disconnectedTrips.join('、') }}趟的起点与上一趟终点不同，趟间接驳道路未计入总里程。</p>
       <div class="trip-actions trip-tabs">
         <button type="button" class="secondary" :class="{ active: resultTripId === null }" @click="resultTripId = null">全部趟次</button>
@@ -208,10 +208,9 @@
             <button type="button" class="secondary" :disabled="busy || index === routes.length - 1" @click="moveTrip(index, 1)">下移</button>
             <button type="button" class="secondary" :disabled="busy" @click="resultTripId = routes[index].id">单独查看</button>
             <button type="button" class="secondary" :disabled="busy" @click="openTripEditor(index)">调整路线</button>
-            <small v-if="routes[index].timeBegin" class="muted">分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
+            <small v-if="routes[index].timeBegin" class="muted">点位分配时段 {{ routes[index].timeBegin }}—{{ routes[index].timeEnd }}</small>
             <small v-if="!routes[index].acceptsInsertions" class="muted">本趟不接收待分配点</small>
             <small v-if="leg.weightKg > context.capacityKg + 1e-6" class="warning">超过额定载重</small>
-            <small v-if="leg.tripTimeViolation" class="warning">实际行程超出本趟时段</small>
             <small v-if="leg.violationCount" class="warning">时间窗冲突 {{ leg.violationCount }} 处</small>
           </div>
           <p>{{ leg.points.map(pointName).join(' → ') }}</p>
@@ -654,7 +653,7 @@ function repairTimeWindows() {
       if (signal.aborted) return
       timeRepair.value = { ...result, baseline, signature }
       status.value = result.improved ? '修正对比已生成，原路线保留；请查看对比后应用。'
-        : result.before.conflicts || result.before.tripConflicts ? '本次搜索未找到更好的可用点序，原路线保留。' : '当前路线未发现时间窗冲突，无需修正。'
+        : result.before.conflicts ? '本次搜索未找到更好的可用点序，原路线保留。' : '当前路线未发现时间窗冲突，无需修正。'
     } finally { repairing.value = false }
   })
 }

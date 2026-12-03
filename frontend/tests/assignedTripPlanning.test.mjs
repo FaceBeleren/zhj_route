@@ -182,15 +182,35 @@ test('调序回写拒绝跨趟换点、移动场站、丢失道路或移动固�
 
 
 import { scheduledAssignedTrips } from '../src/assignedTripPlanning.js'
-test('重算时间按连续行驶校验点位准入和趟次结束，不把迟到推迟到次日', () => {
+test('实际行程从首趟发车时间连续计算，忽略点位分配时段并保留分配元数据', () => {
   const route = { timeBegin: '06:00', timeEnd: '06:10', points: [{ role: 'START' }, { role: 'MIDDLE', allowTimeBegin: '07:00', allowTimeEnd: '08:00' }, { role: 'END' }],
     segments: [{ distance: 100, durationMinutes: 5 }, { distance: 100, durationMinutes: 10 }] }
   const legs = scheduledAssignedTrips([route, { ...route, timeBegin: '06:10', timeEnd: '06:20' }], 360, violation)
   assert.equal(legs[0].violationCount, 1)
-  assert.equal(legs[0].tripTimeViolation, true)
+  assert.equal(legs[0].timeBegin, '06:00')
+  assert.equal(legs[0].timeEnd, '06:10')
+  assert.equal(legs[0].tripTimeViolation, undefined)
   assert.equal(legs[1].points[0].arrivalMinutes, 375)
   const late = scheduledAssignedTrips([route], 400, violation)
   assert.equal(late[0].points[0].arrivalMinutes, 400)
-  const midnight = scheduledAssignedTrips([{ ...route, timeBegin: '23:00', timeEnd: '00:10' }, { ...route, timeBegin: '00:10', timeEnd: '02:00' }], 1320, () => false)
-  assert.equal(midnight[1].points[0].arrivalMinutes, 1450)
+  const midnight = scheduledAssignedTrips([{ ...route, timeBegin: '23:00', timeEnd: '00:10' }, { ...route, timeBegin: '00:10', timeEnd: '02:00' }], 1430, () => false)
+  assert.equal(midnight[1].points[0].arrivalMinutes, 1445)
+})
+
+
+test('分配时段04至07与08至11不限制发车和结束，也不导致等待；改时段不改变实际到达和超窗', () => {
+  const first = { timeBegin: '04:00', timeEnd: '07:00', points: [{ role: 'START' }, { role: 'MIDDLE', allowTimeBegin: '04:00', allowTimeEnd: '07:00', operationDurationMinutes: 20 }, { role: 'END' }], segments: [{ distance: 100, durationMinutes: 30 }, { distance: 100, durationMinutes: 180 }] }
+  const second = { ...first, timeBegin: '08:00', timeEnd: '11:00' }
+  const legs = scheduledAssignedTrips([first, second], 220, violation)
+  assert.equal(legs[0].points[0].arrivalTime, '03:40')
+  assert.equal(legs[0].points[1].arrivalTime, '04:10')
+  assert.equal(legs[0].points.at(-1).departureTime, '07:30')
+  assert.equal(legs[0].violationCount, 0)
+  assert.equal(legs[1].points[0].arrivalTime, '07:30')
+  const changed = scheduledAssignedTrips([{ ...first, timeBegin: '09:00', timeEnd: '10:00' }, { ...second, timeBegin: '15:00', timeEnd: '16:00' }], 220, violation)
+  assert.deepEqual(changed.map(leg => leg.points.map(p => [p.arrivalTime, p.departureTime, p.timeWindowViolation])), legs.map(leg => leg.points.map(p => [p.arrivalTime, p.departureTime, p.timeWindowViolation])))
+  const payload = buildAssignedTripSavePayload(legs, { capacityKg: 1000, points: [] }, [], [])
+  assert.equal(payload.routes[0].plannedStartTime, '03:40')
+  assert.equal(payload.routes[1].plannedStartTime, '07:30')
+  assert.equal(payload.routes[1].timeBegin, '08:00')
 })

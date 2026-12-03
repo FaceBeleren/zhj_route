@@ -58,7 +58,6 @@ export function buildAssignedTripSavePayload(legs, context, queue, disconnectedT
       disconnectedTrips,
       pendingPointCount: pendingPoints.length,
       overloadedTripCount: legs.filter(leg => leg.weightKg > context.capacityKg + 1e-6).length,
-      tripTimeConflictCount: legs.filter(leg => leg.tripTimeViolation).length,
       timeWindowConflictCount: legs.reduce((sum, leg) => sum + leg.violationCount, 0)
     },
     request: { optimizeOptions: context.options, pendingPoints, participation: context.participation },
@@ -227,23 +226,15 @@ export function applyAssignedTripOrderResult(routes, result) {
 
 
 export function scheduledAssignedTrips(routes, startMinutes, isViolation) {
-  let cursor = startMinutes, previousStart = null
+  // Trip windows classify collection points; they never set departure or return times.
+  let cursor = startMinutes
   return routes.map((route, index) => {
-    let range
-    if (route.timeBegin || route.timeEnd) {
-      range = tripTimeRange(route)
-      const day = Math.floor((previousStart ?? startMinutes) / 1440) * 1440
-      range = { start: range.start + day, end: range.end + day }
-      if (previousStart != null && range.start < previousStart) { range.start += 1440; range.end += 1440 }
-      previousStart = range.start
-    }
-    const timeline = singleTripTimeline(route, {}, Math.max(cursor, range?.start ?? cursor), isViolation, undefined, false, false)
+    const timeline = singleTripTimeline(route, {}, cursor, isViolation, undefined, false, false)
     cursor = timeline.endMinutes
     const leg = timeline.legs[0]
     return { ...leg, no: index + 1,
       weightKg: leg.points.reduce((sum, point) => sum + (point.role === 'MIDDLE' ? Number(point.estimatedWeightKg || 0) : 0), 0),
       acceptsInsertions: route.acceptsInsertions, timeBegin: route.timeBegin, timeEnd: route.timeEnd,
-      targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds,
-      tripTimeViolation: Boolean(range && (leg.points[0].arrivalMinutes >= range.end || cursor > range.end)) }
+      targetLoadKg: route.targetLoadKg, lockedFacilityIds: route.lockedFacilityIds }
   })
 }
