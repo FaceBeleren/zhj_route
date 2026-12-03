@@ -110,6 +110,41 @@ class ExactRouteOrderTest {
         assertThrows(IllegalArgumentException.class, () -> service.exactRouteOrder(request));
     }
 
+    @Test
+    void acceptedRoadTimesAndDistancesDriveBothExactSearchAndReturnedSegments() {
+        RouteMapPathService paths = mock(RouteMapPathService.class);
+        when(paths.preloadCachedDistances(anyList())).thenReturn(Collections.emptyMap());
+        when(paths.resolveWithoutCache(any(), any())).thenAnswer(call -> {
+            RoutePoint from = call.getArgument(0), to = call.getArgument(1);
+            return new RouteMapPathService.ResolvedPath(Arrays.asList(
+                    map("longitude", from.getLongitude(), "latitude", from.getLatitude()),
+                    map("longitude", to.getLongitude(), "latitude", to.getLatitude())), 10000D, 600D, "OD_CACHE");
+        });
+        RouteOptimizeService service = new RouteOptimizeService(null, paths, mock(RouteOptimizeTraceService.class));
+        List<Map<String, Object>> points = Arrays.asList(point(0, "START"), point(1, "MIDDLE"), point(2, "MIDDLE"), point(9, "END"));
+        points.get(1).put("allowTimeEnd", "06:02");
+        Map<String, Object> accepted = map("distance", 1D, "durationMinutes", 0.1D, "pathSource", "OD_CACHE",
+                "path", Arrays.asList(map("longitude", 0D, "latitude", 30D), map("longitude", 1D, "latitude", 30D)));
+        Map<String, Object> edge = map("fromManualToken", "p0", "toManualToken", "p1", "segment", accepted);
+        Map<String, Object> request = map("points", points, "tripStartMinutes", 360D, "acceptedRoadEdges", Collections.singletonList(edge));
+        for (boolean partial : Arrays.asList(false, true)) {
+            if (partial) request.put("reorderRange", map("startIndex", 1, "endIndex", 3));
+            Map<String, Object> result = service.exactRouteOrder(request);
+            assertEquals(true, result.get("acceptedRoadEdgesApplied"));
+            assertEquals(20001D, result.get("distance"));
+            assertEquals(0.1D, SmallWindowPlanningService.maps(result.get("originalSegments")).get(0).get("durationMinutes"));
+            assertEquals(0.1D, SmallWindowPlanningService.maps(result.get("adjustedSegments")).get(0).get("durationMinutes"));
+            assertNotNull(result.get("timeWindowCandidate"));
+            Map<?, ?> feasible = (Map<?, ?>) result.get("timeWindowCandidate");
+            assertEquals(0.1D, SmallWindowPlanningService.maps(feasible.get("adjustedSegments")).get(0).get("durationMinutes"));
+        }
+        accepted.put("durationMinutes", -1D);
+        assertThrows(IllegalArgumentException.class, () -> service.exactRouteOrder(request));
+        accepted.put("durationMinutes", 0.1D);
+        edge.put("fromManualToken", "unknown");
+        assertThrows(IllegalArgumentException.class, () -> service.exactRouteOrder(request));
+    }
+
     private static Map<String, Object> map(Object... pairs) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (int i = 0; i < pairs.length; i += 2) result.put((String) pairs[i], pairs[i + 1]);

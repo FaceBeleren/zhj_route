@@ -513,6 +513,7 @@ public class RouteOptimizeService {
                 throw new IllegalArgumentException("点位坐标缺失或无效");
             }
         }
+        Map<String, Map<String, Object>> acceptedEdges = exactAcceptedEdges(request, rows);
         DistanceContext context = new DistanceContext(true, true);
         context.preload(points);
         double[][] distances = new double[points.size()][points.size()];
@@ -524,11 +525,12 @@ public class RouteOptimizeService {
             for (int from = begin; from < end; from++) {
                 for (int to = begin + 1; to <= end; to++) {
                     if (from != to && !(from == begin && to == end && end > begin + 1)) {
-                        double distance = adjustmentDistance(context, points.get(from), points.get(to));
+                        Map<String, Object> accepted = acceptedEdges.get(exactEdgeKey(rows.get(from), rows.get(to)));
+                        double distance = accepted == null ? adjustmentDistance(context, points.get(from), points.get(to)) : toDouble(accepted.get("distance"));
                         distances[from][to] = distance;
                         SpeedDecision speed = profile.forEdge(points, points.get(from), points.get(to),
                                 from == 0 || to == points.size() - 1, distance);
-                        travel[from][to] = round(minutes(distance, speed.kmh));
+                        travel[from][to] = accepted == null ? round(minutes(distance, speed.kmh)) : toDouble(accepted.get("durationMinutes"));
                     }
                 }
             }
@@ -537,17 +539,18 @@ public class RouteOptimizeService {
         ExactRouteOptimizer.Timing timing = exactRouteTiming(request, rows, points, travel);
         ExactRouteOptimizer.Result best = new ExactRouteOptimizer().optimize(distances, fixed, timing);
         int[] order = best.getOrder();
-        Map<String, Object> result = exactCandidate(order, rows, points, context, profile);
+        Map<String, Object> result = exactCandidate(order, rows, points, context, profile, acceptedEdges);
+        result.put("acceptedRoadEdgesApplied", !acceptedEdges.isEmpty());
         result.put("evaluated", best.getEvaluated());
         result.put("distance", best.getDistance());
-        result.put("originalSegments", segmentViews(points, profile, context, true));
+        result.put("originalSegments", exactSegments(points, rows, profile, context, acceptedEdges));
         int[] feasible = best.getFeasibleOrder();
-        result.put("timeWindowCandidate", feasible == null ? null : exactCandidate(feasible, rows, points, context, profile));
+        result.put("timeWindowCandidate", feasible == null ? null : exactCandidate(feasible, rows, points, context, profile, acceptedEdges));
         return result;
     }
 
     private Map<String, Object> exactCandidate(int[] order, List<Map<String, Object>> rows, List<RoutePoint> points,
-                                               DistanceContext context, SpeedProfile profile) {
+                                               DistanceContext context, SpeedProfile profile, Map<String, Map<String, Object>> acceptedEdges) {
         List<Map<String, Object>> reordered = new ArrayList<>();
         List<RoutePoint> adjusted = new ArrayList<>();
         for (int index : order) {
@@ -559,8 +562,51 @@ public class RouteOptimizeService {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("points", reordered);
-        result.put("adjustedSegments", segmentViews(adjusted, profile, context, true));
+        result.put("adjustedSegments", exactSegments(adjusted, reordered, profile, context, acceptedEdges));
         return result;
+    }
+
+    private String exactEdgeKey(Map<String, Object> from, Map<String, Object> to) {
+        String token = String.valueOf(from.get("manualToken"));
+        return token.length() + ":" + token + String.valueOf(to.get("manualToken"));
+    }
+
+    private Map<String, Map<String, Object>> exactAcceptedEdges(Map<String, Object> request, List<Map<String, Object>> rows) {
+        Set<String> tokens = new HashSet<>();
+        for (Map<String, Object> row : rows) tokens.add(String.valueOf(row.get("manualToken")));
+        Map<String, Map<String, Object>> result = new HashMap<>();
+        for (Map<String, Object> edge : maps(request.get("acceptedRoadEdges"))) {
+            String from = String.valueOf(edge.get("fromManualToken")), to = String.valueOf(edge.get("toManualToken"));
+            List<Map<String, Object>> segments = maps(Collections.singletonList(edge.get("segment")));
+            if (!tokens.contains(from) || !tokens.contains(to) || segments.isEmpty()) throw new IllegalArgumentException("已确认道路的点位标识无效");
+            Map<String, Object> segment = segments.get(0);
+            Double distance = toDouble(segment.get("distance")), duration = toDouble(segment.get("durationMinutes"));
+            String source = String.valueOf(segment.get("pathSource"));
+            if (distance == null || duration == null || !Double.isFinite(distance) || !Double.isFinite(duration) || distance < 0 || duration < 0
+                    || !Arrays.asList("OD_CACHE", "OD_PRELOAD", "BAIDU_ONLINE", "SAME_POINT").contains(source)
+                    || maps(segment.get("path")).size() < 2) throw new IllegalArgumentException("已确认道路里程或耗时无效");
+            for (Map<String, Object> coordinate : maps(segment.get("path"))) {
+                Double longitude = toDouble(coordinate.get("longitude")), latitude = toDouble(coordinate.get("latitude"));
+                if (longitude == null || latitude == null || !Double.isFinite(longitude) || !Double.isFinite(latitude)) throw new IllegalArgumentException("已确认道路坐标无效");
+            }
+            String key = from.length() + ":" + from + to;
+            if (result.put(key, segment) != null) throw new IllegalArgumentException("已确认道路重复");
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> exactSegments(List<RoutePoint> points, List<Map<String, Object>> rows, SpeedProfile profile,
+            DistanceContext context, Map<String, Map<String, Object>> acceptedEdges) {
+        List<Map<String, Object>> segments = segmentViews(points, profile, context, true);
+        for (int i = 0; i < segments.size(); i++) {
+            Map<String, Object> accepted = acceptedEdges.get(exactEdgeKey(rows.get(i), rows.get(i + 1)));
+            if (accepted != null) {
+                Map<String, Object> segment = new LinkedHashMap<>(accepted);
+                segment.put("order", i + 1);
+                segments.set(i, segment);
+            }
+        }
+        return segments;
     }
 
     private ExactRouteOptimizer.Timing exactRouteTiming(Map<String, Object> request, List<Map<String, Object>> rows,

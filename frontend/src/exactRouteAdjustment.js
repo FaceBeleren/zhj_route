@@ -38,7 +38,7 @@ function timingForRoute(result, routeIndex, buildSchedules, startTime, checkDepa
   return { tripStartMinutes: schedule.startMinutes, downstreamWindows, checkDeparture }
 }
 
-export async function optimizeExactRoute({ draft, routeIndex, options, resolveExact, resolveRoad, buildSchedules, isViolation, singleTripMode = false, reorderRange = null, signal, onProgress = () => {} }) {
+export async function optimizeExactRoute({ draft, routeIndex, options, resolveExact, resolveRoad, comparisonRoad, buildSchedules, isViolation, singleTripMode = false, reorderRange = null, signal, onProgress = () => {} }) {
   const route = draft.routes[routeIndex]
   if (reorderRange) {
     const count = reorderRange.endIndex - reorderRange.startIndex
@@ -56,6 +56,7 @@ export async function optimizeExactRoute({ draft, routeIndex, options, resolveEx
     original: baseline, draft: candidate, options, scheduleDays: [], buildSchedules, isViolation,
     resolveRoad: async points => {
       check()
+      if (comparisonRoad) { const result = await comparisonRoad(points, options, signal); check(); return result }
       const signature = key(points)
       if (!roads.has(signature)) roads.set(signature, resolveRoad(points, options, signal))
       return roads.get(signature)

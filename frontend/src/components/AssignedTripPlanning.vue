@@ -233,7 +233,7 @@
     <ManualRouteTest v-if="tripEditor" :result="tripEditor.result" :options="context.options" :title="'趟次分组方案'"
       :initial-route-no="tripEditor.routeNo" :initial-adjustment-mode="tripEditor.mode" :initial-select-all="tripEditor.mode === 'selected'"
       :apply-result="applyTripEditor" :resolve-road="tripEditor.resolveRoad" :comparison-road="tripEditor.resolveRoad" :resolve-selection="context.resolveSelection"
-      :resolve-exact="context.resolveExact" :build-schedules="buildEditorSchedules" :is-violation="context.isViolation"
+      :resolve-exact="tripEditor.resolveExact" :build-schedules="buildEditorSchedules" :is-violation="context.isViolation"
       @close="tripEditor = null" @save="saveEditorCopy" />
   </section>
 </template>
@@ -248,7 +248,7 @@ import { summarizeSingleTripMileage } from '../singleTripDetours.js'
 import { buildAssignedTripSavePayload, scheduledAssignedTrips, applyAssignedTripOrderResult, tripEndpoint, assignPointsByTripTime, assignPointsByTripLocation, pointRestrictionLabel, tripTimeRange } from '../assignedTripPlanning.js'
 
 import { repairAssignedTripOrder, assignedTripRepairStates, assignedTripRepairSignature } from '../assignedTripTimeRepair.js'
-import { createAssignedTripEditorRoad, assignedTripEditorSchedules } from '../assignedTripEditor.js'
+import { createAssignedTripEditorRoad, createAssignedTripEditorExact, assignedTripEditorSchedules } from '../assignedTripEditor.js'
 import { balanceTripLoads } from '../tripLoadBalancing.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
@@ -632,8 +632,9 @@ function buildEditorSchedules(result) {
 
 function openTripEditor(index, mode = 'manual') {
   const payload = buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value)
+  const resolveRoad = createAssignedTripEditorRoad(routes.value, context.resolveRoad)
   tripEditor.value = { routeNo: index + 1, mode, baseline: routes.value,
-    resolveRoad: createAssignedTripEditorRoad(routes.value, context.resolveRoad),
+    resolveRoad, resolveExact: createAssignedTripEditorExact(resolveRoad, context.resolveExact),
     result: JSON.parse(JSON.stringify({ ...payload.summary, routes: payload.routes, planningStrategy: 'ASSIGNED_TRIPS' })) }
 }
 

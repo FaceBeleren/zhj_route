@@ -238,7 +238,7 @@ async function optimizeExactRouteOrder() {
       draft: before, routeIndex: tripIndex.value, options: props.options,
       reorderRange: adjustmentMode.value === 'exactSegment'
         ? { startIndex: segmentEndIndex.value - segmentSize.value, endIndex: segmentEndIndex.value } : null,
-      resolveExact: props.resolveExact, resolveRoad: props.resolveRoad,
+      resolveExact: props.resolveExact, resolveRoad: props.resolveRoad, comparisonRoad: props.comparisonRoad,
       buildSchedules: props.buildSchedules, isViolation: props.isViolation, singleTripMode: props.singleTripMode, signal: autoController.signal,
       onProgress: value => { if (id === requestId) { autoProgress.value = value; progress.value = value.message } }
     })

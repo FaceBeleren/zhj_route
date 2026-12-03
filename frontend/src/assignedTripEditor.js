@@ -17,7 +17,7 @@ export function createAssignedTripEditorRoad(routes, resolveRoad) {
       throw new Error('趟次方案道路数据不完整，无法建立调整基准。')
     segments.forEach((segment, index) => edges.set(keyFor(route.points[index], route.points[index + 1]), segment))
   })
-  return async (points, options, signal) => {
+  const resolve = async (points, options, signal) => {
     const segments = []
     for (let index = 1; index < points.length; index++) {
       if (signal?.aborted) throw new DOMException('已取消调整', 'AbortError')
@@ -31,6 +31,31 @@ export function createAssignedTripEditorRoad(routes, resolveRoad) {
       segments.push({ ...edges.get(key), order: index })
     }
     return { segments }
+  }
+  resolve.acceptedEdges = points => points.flatMap(from => points.flatMap(to => {
+    const segment = edges.get(keyFor(from, to))
+    return segment ? [{ fromManualToken: from.manualToken, toManualToken: to.manualToken, segment }] : []
+  }))
+  resolve.remember = (points, segments) => {
+    if (segments?.length !== points.length - 1 || segments.some(segment => !valid(segment))) throw new Error('全排列缺少完整道路数据。')
+    segments.forEach((segment, index) => {
+      const key = keyFor(points[index], points[index + 1])
+      if (!edges.has(key)) edges.set(key, segment)
+    })
+  }
+  return resolve
+}
+
+export function createAssignedTripEditorExact(road, resolveExact) {
+  return async (points, options, signal, timing) => {
+    const acceptedRoadEdges = road.acceptedEdges(points)
+    const response = await resolveExact(points, options, signal, { ...timing, acceptedRoadEdges })
+    if (signal?.aborted) throw new DOMException('已取消全排列', 'AbortError')
+    if (acceptedRoadEdges.length && response.acceptedRoadEdgesApplied !== true) throw new Error('全排列后端尚未采用当前方案道路基准，请更新并重启后端。')
+    road.remember(points, response.originalSegments)
+    road.remember(response.points, response.adjustedSegments)
+    if (response.timeWindowCandidate) road.remember(response.timeWindowCandidate.points, response.timeWindowCandidate.adjustedSegments)
+    return response
   }
 }
 
