@@ -1,0 +1,46 @@
+import { scheduledAssignedTrips } from './assignedTripPlanning.js'
+
+const roadSources = new Set(['OD_CACHE', 'OD_PRELOAD', 'BAIDU_ONLINE', 'SAME_POINT'])
+const keyFor = (a, b) => JSON.stringify([a, b].map(point => [String(point.facilityId), point.role,
+  Number(point.longitude), Number(point.latitude)]))
+const valid = segment => segment && roadSources.has(segment.pathSource) && segment.path?.length >= 2
+  && Number.isFinite(Number(segment.distance)) && Number(segment.distance) >= 0
+  && Number.isFinite(Number(segment.durationMinutes)) && Number(segment.durationMinutes) >= 0
+
+// An unchanged directed edge must retain the accepted plan's travel time. Only
+// genuinely new edges are resolved; opening the editor never recalculates prior trips.
+export function createAssignedTripEditorRoad(routes, resolveRoad) {
+  const edges = new Map()
+  routes.forEach(route => {
+    const segments = route.roadSegments || route.segments
+    if (segments?.length !== route.points.length - 1 || segments.some(segment => !valid(segment)))
+      throw new Error('趟次方案道路数据不完整，无法建立调整基准。')
+    segments.forEach((segment, index) => edges.set(keyFor(route.points[index], route.points[index + 1]), segment))
+  })
+  return async (points, options, signal) => {
+    const segments = []
+    for (let index = 1; index < points.length; index++) {
+      if (signal?.aborted) throw new DOMException('已取消调整', 'AbortError')
+      const from = points[index - 1], to = points[index], key = keyFor(from, to)
+      if (!edges.has(key)) {
+        const response = await resolveRoad([from, to], options, signal)
+        if (signal?.aborted) throw new DOMException('已取消调整', 'AbortError')
+        if (response.segments?.length !== 1 || !valid(response.segments[0])) throw new Error('新增路段缺少完整道路耗时，原方案保留。')
+        edges.set(key, response.segments[0])
+      }
+      segments.push({ ...edges.get(key), order: index })
+    }
+    return { segments }
+  }
+}
+
+export function assignedTripEditorSchedules(result, startMinutes, isViolation) {
+  return new Map(scheduledAssignedTrips(result.routes, startMinutes, isViolation).map((leg, index) => {
+    const points = leg.points.map((point, position) => ({ ...point, order: position + 1 }))
+    return [Number(result.routes[index].routeNo), {
+      startMinutes: points[0].arrivalMinutes, endMinutes: points.at(-1).departureMinutes,
+      startTime: points[0].arrivalTime, endTime: points.at(-1).departureTime,
+      points, pointsByOrder: new Map(points.map(point => [point.order, point]))
+    }]
+  }))
+}
