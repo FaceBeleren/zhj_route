@@ -150,11 +150,12 @@
     <template v-else>
       <div class="trip-actions">
         <button type="button" v-if="!context.savedPlan" class="secondary" :disabled="busy" @click="editConfiguration">返回配置</button>
-        <button v-if="context.savedPlan" type="button" :disabled="busy || !queue.length" @click="insertNext">{{ busy ? '正在计算道路…' : '插入下一个点' }}</button>
+        <button v-if="(context.savedPlan || context.resumedResult)" type="button" :disabled="busy || !queue.length" @click="insertNext">{{ busy ? '正在计算道路…' : '插入下一个点' }}</button>
         <button v-if="context.savedPlan" type="button" class="secondary" :disabled="busy || !history.length" @click="undo">回退一个点</button>
         <button type="button" class="secondary" :disabled="busy || Boolean(tripEditor) || nextRepairTrip < 0" @click="repairTimeWindows(nextRepairTrip)">{{ nextRepairTrip >= 0 ? `按时间窗修正第${nextRepairTrip + 1}趟` : '各趟无冲突或已确认' }}</button>
         <button v-if="repairing" type="button" class="secondary" @click="controller?.abort()">取消时间窗修正</button>
-        <button type="button" :disabled="busy" @click="save">确认保存</button>
+        <button v-if="context.returnToAssignment" type="button" :disabled="busy || Boolean(tripEditor)" @click="applyAndReturn">应用结果并返回</button>
+        <button type="button" :disabled="busy" @click="save">保存到方案库</button>
       </div>
       <p class="muted">时间窗修正先尝试将相邻、准入限制相同的冲突点临时整组挪动，组内顺序保持不变；整组无效再逐点尝试，不建立大小点位关系。仅调整各趟内部点序，保留点位准入限制、趟次归属及固定途经点；锁定本趟的点仍可在本趟前后调序。点位准入仅校验到达时刻，离开时间不参与点位超窗判定；作业时长仍计入后续到达时间。逐趟修正并确认；前趟无冲突或已确认才开放下一趟。搜索只评估当前趟，确认后用本趟结束时间接算下一趟，不自动在点位等待，不保证一定有可行解。</p>
       <section v-if="timeRepair" class="time-repair-comparison">
@@ -181,7 +182,7 @@
         </details>
         <div class="trip-actions"><button type="button" :disabled="busy || Boolean(tripEditor) || !timeRepairFresh" @click="applyTimeRepair">{{ timeRepair.after.conflicts ? '确认本趟结果（仍有冲突）' : '确认本趟结果并接续下一趟' }}</button><button type="button" class="secondary" :disabled="busy" @click="timeRepair = null">关闭对比，保留当前路线</button></div>
       </section>
-      <details v-if="context.savedPlan" open>
+      <details v-if="context.savedPlan || context.resumedResult" open>
         <summary>插入顺序 · 待插入 {{ queue.length }} 点 · 已插入 {{ history.length }} 点</summary>
         <ol class="insertion-queue">
           <li v-for="(index, position) in queue" :key="index">
@@ -249,13 +250,14 @@ import { buildAssignedTripSavePayload, scheduledAssignedTrips, applyAssignedTrip
 
 import { repairAssignedTripOrder, assignedTripRepairStates, assignedTripRepairSignature } from '../assignedTripTimeRepair.js'
 import { createAssignedTripEditorRoad, createAssignedTripEditorExact, assignedTripEditorSchedules } from '../assignedTripEditor.js'
+import { createAssignedTripWorkspace } from '../assignedTripWorkspace.js'
 import { balanceTripLoads } from '../tripLoadBalancing.js'
 
 const props = defineProps({ context: { type: Object, required: true } })
-const emit = defineEmits(['close', 'save'])
-const sourceContext = props.context
+const emit = defineEmits(['close', 'save', 'apply'])
+const sourceContext = { ...props.context, points: props.context.initialSourcePoints || props.context.points }
 const context = reactive({
-  ...sourceContext, points: [...sourceContext.points],
+  ...props.context, points: [...props.context.points],
   participation: sourceContext.participation || { mode: 'ALL', facilityIds: sourceContext.points.map(point => point.facilityId) }
 })
 const scopeMode = ref(sourceContext.schemes?.length ? 'SCHEME' : 'ALL')
@@ -275,19 +277,19 @@ const frequencyGroups = computed(() => {
   }
   return [...groups].map(([key, count]) => ({ key, count }))
 })
-let nextTripId = 0
-let nextWaypointId = -1000
+let nextTripId = Math.max(0, ...(context.initialTrips || []).map(trip => Number(trip.id)))
+let nextWaypointId = Math.min(-999, ...(context.initialTrips || []).flatMap(trip => trip.waypoints.map(point => Number(point.facilityId)))) - 1
 let controller
-const trips = ref([])
-const tripCount = ref(1)
+const trips = ref(context.initialTrips || [])
+const tripCount = ref(trips.value.length || 1)
 const activeTrip = ref(0)
-const remainingSelection = ref(sourceContext.points.map((_, index) => index))
+const remainingSelection = ref(context.initialRemainingSelection || context.points.map((_, index) => index))
 const query = ref('')
 const waypointName = ref('')
 const longitude = ref('')
 const latitude = ref('')
 const routes = ref(context.initialRoutes || [])
-const queue = ref(context.savedPlan ? context.points.map((_, index) => index) : [])
+const queue = ref(context.initialQueue || (context.savedPlan ? context.points.map((_, index) => index) : []))
 const history = ref([])
 const resultTripId = ref(null)
 const tripEditor = ref(null)
@@ -439,7 +441,7 @@ function addTrip() {
   tripCount.value = trips.value.length
 }
 
-if (!context.savedPlan) {
+if (!context.savedPlan && !routes.value.length) {
   addTrip()
   if (scopeMode.value === 'SCHEME') applyScope()
 }
@@ -642,7 +644,7 @@ async function applyTripEditor(result, conflicts) {
   if (!tripEditor.value || tripEditor.value.baseline !== routes.value) throw new Error('原趟次方案已变化，请重新打开调整窗口。')
   routes.value = applyAssignedTripOrderResult(routes.value, result)
   history.value = []
-  status.value = `已应用趟内调序，道路、里程及时间已更新；所校验时间窗冲突 ${conflicts} 次。确认保存后写入方案库。`
+  status.value = `已应用趟内调序，道路、里程及时间已更新；所校验时间窗冲突 ${conflicts} 次。可应用结果返回岗位分配，或保存到方案库。`
 }
 
 function saveEditorCopy(payload) {
@@ -680,7 +682,7 @@ function applyTimeRepair() {
   routes.value[result.tripIndex].timeWindowRepairConfirmation = assignedTripRepairSignature(routes.value, context.startMinutes, result.tripIndex)
   history.value = []
   timeRepair.value = null
-  status.value = `第${result.tripIndex + 1}趟已确认，结束时间 ${scheduled.value[result.tripIndex].points.at(-1).departureTime}；可继续修正下一趟。点击顶部确认保存写入方案库。`
+  status.value = `第${result.tripIndex + 1}趟已确认，结束时间 ${scheduled.value[result.tripIndex].points.at(-1).departureTime}；可继续修正下一趟。可应用结果返回岗位分配，或保存到方案库。`
 }
 
 function editConfiguration() {
@@ -689,6 +691,14 @@ function editConfiguration() {
   history.value = []
   status.value = ''
   error.value = ''
+}
+
+function applyAndReturn() {
+  try {
+    const payload = buildAssignedTripSavePayload(scheduled.value, context, queue.value, disconnectedTrips.value)
+    emit('apply', createAssignedTripWorkspace(payload, context, { sourcePoints: sourceContext.points,
+      routes: routes.value, trips: trips.value, queue: queue.value, remainingSelection: remainingSelection.value }))
+  } catch (cause) { error.value = cause.message }
 }
 
 function save() {

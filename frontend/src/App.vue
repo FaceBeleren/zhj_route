@@ -331,7 +331,7 @@
     </template>
 
     <template v-else-if="currentView === 'saved'">
-      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" />
+      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" @apply="applyAssignedTripWorkspace" />
       <section v-else class="saved-plan-shell">
         <aside class="panel saved-plan-list-panel">
           <div class="panel-head">
@@ -1080,7 +1080,7 @@
     </template>
 
     <template v-else-if="currentView === 'position-assignment'">
-      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" />
+      <AssignedTripPlanning v-if="assignedTripPlanning" :context="assignedTripPlanning" @close="assignedTripPlanning = null" @save="saveAssignedTripPlan" @apply="applyAssignedTripWorkspace" />
       <ManualTripPlanning v-else-if="manualTripPlanning" :context="manualTripPlanning" @close="manualTripPlanning = null" />
       <section v-else class="multi-shell split-route-shell">
         <aside class="panel company-panel">
@@ -1270,11 +1270,13 @@
                 <strong class="assignment-strategy-status">{{ singleTripRunning ? '计算中' : singleTripFresh ? '已生成' : singleTripPlan ? '配置已变化，需重算' : '尚未生成' }}</strong>
                 <div class="assignment-strategy-actions"><button type="button" class="secondary" :aria-pressed="planningView === 'SINGLE'" @click="planningView = 'SINGLE'">查看结果</button><button type="button" :disabled="singleTripRunning || singleTripRepairRunning || fixedMasterRunning || assignmentBatchRunning || assignmentTripReorderRunning || !splitPlanPoints.length" @click="planningView = 'SINGLE'; generateSingleTripPlan()">{{ singleTripRunning ? '正在生成…' : '生成全点单趟' }}</button></div>
               </article>
-              <article class="assignment-strategy-card">
+              <article class="assignment-strategy-card" :class="{ active: planningView === 'GROUPED' }">
                 <h3>趟次分组</h3>
                 <p>先设置各趟时间并分配受限点，再按地理位置分组剩余点，最后生成路线。</p>
+                <strong class="assignment-strategy-status">{{ assignedTripWorkspaceCurrent ? `已生成 ${assignedTripWorkspace.result.routes.length} 趟` : '尚未生成' }}</strong>
                 <div class="assignment-strategy-actions">
-                  <button type="button" :disabled="loading || !splitPlanPoints.length" @click="openAssignedTripPlanning">配置趟次</button>
+                  <button type="button" class="secondary" @click="planningView = 'GROUPED'">查看结果</button>
+                  <button type="button" :disabled="loading || !splitPlanPoints.length" @click="openAssignedTripPlanning">{{ assignedTripWorkspaceCurrent ? '继续编辑' : '配置趟次' }}</button>
                 </div>
               </article>
             </div>
@@ -1383,6 +1385,29 @@
                 <RouteMapPanel v-else-if="singleTripSelectedLeg" :key="'single-leg-'+singleTripDay+'-'+singleTripSelectedLeg.no" :original-points="[]" :optimized-points="singleTripSelectedLeg.points" :optimized-segments="singleTripSelectedLeg.segments" :show-original="false" :optimized-label="singleTripSelectedLeg.returnOnly ? '最终返场' : `第${singleTripSelectedLeg.no}段收运`" />
                 <div v-if="!singleTripOverview && singleTripSelectedLeg && !singleTripSelectedLeg.returnOnly" style="max-height:320px;overflow:auto"><table style="width:100%"><thead><tr><th>顺序</th><th>点位</th><th>到达</th><th>收完／离开</th><th>时间窗</th></tr></thead><tbody><tr v-for="(point,index) in singleTripSelectedLeg.points" :key="`${singleTripDay}-${singleTripSelectedLeg.no}-${index}`" :style="{ color: point.timeWindowViolation ? 'red' : '' }"><td>{{ index + 1 }}</td><td>{{ point.facilityName || point.facilityId }}</td><td>{{ point.arrivalTime || '—' }}</td><td>{{ point.departureTime || '—' }}</td><td>{{ point.role === 'MIDDLE' ? (point.timeWindowViolation ? '超窗' : '通过') : '场站' }}</td></tr></tbody></table></div>
               </template>
+            </template>
+          </section>
+
+          <section v-if="selectedSplitRoute && planningView === 'GROUPED'" class="panel assignment-planning-result">
+            <div class="panel-head compact"><h2>规划结果 · 趟次分组</h2><div class="panel-actions">
+              <button :disabled="loading || !splitPlanPoints.length" @click="openAssignedTripPlanning">{{ assignedTripWorkspaceCurrent ? '继续编辑' : '配置趟次' }}</button>
+              <button :disabled="loading || !assignedTripWorkspaceCurrent" @click="saveAssignedTripWorkspace">另存当前方案整组</button>
+              <button :disabled="loading || !assignedTripWorkspaceCurrent" @click="exportAssignedTripWorkspace">导出方案</button>
+            </div></div>
+            <p v-if="!assignedTripWorkspaceCurrent" class="muted">请先配置趟次并生成路线，点击“应用结果并返回”后在此查看、导出和对照流水。</p>
+            <template v-else>
+              <button type="button" class="secondary" :disabled="flowComparisonCaptureLoading" @click="compareAssignedTripWorkspace">{{ flowComparisonCaptureLoading ? '正在读取规划道路…' : '以当前方案顺序对照一天流水' }}</button>
+              <p v-if="flowComparisonCaptureError" class="warning">{{ flowComparisonCaptureError }}</p>
+              <p class="muted">本结果独立保留，包含编辑确认后的全部趟次；尚未生成每日频次排班。导出和流水对照使用本结果的最终顺序与道路。</p>
+              <p v-if="assignedTripWorkspace.payload.summary.pendingPointCount" class="warning">还有 {{ assignedTripWorkspace.payload.summary.pendingPointCount }} 个待分配点未进入路线，导出保留待分配明细。</p>
+              <p v-if="assignedTripWorkspace.payload.summary.disconnectedTrips?.length" class="warning">第{{ assignedTripWorkspace.payload.summary.disconnectedTrips.join('、') }}趟起点与前趟终点不同，未计入趟间接驳。</p>
+              <PlannedMileageCard :mileage="assignedTripWorkspace.payload.summary" note="按趟次分组最终道路统计，不追加其他策略的返场段。" />
+              <div class="trip-summary"><article v-for="route in assignedTripWorkspace.result.routes" :key="route.routeNo" class="multi-route-card">
+                <strong>第{{ route.tripNo }}趟 · {{ route.pointCount }}点 · {{ formatWeight(route.estimatedWeightKg) }} · {{ (route.distance / 1000).toFixed(2) }} km · {{ route.plannedStartTime }}—{{ route.plannedEndTime }}</strong>
+                <p>{{ route.points.map(point => point.facilityName || point.facilityId).join(' → ') }}</p>
+                <details><summary>点位顺序与时间</summary><div style="max-height:320px;overflow:auto"><table style="width:100%"><thead><tr><th>顺序</th><th>点位</th><th>到达</th><th>离开</th><th>校验</th></tr></thead><tbody><tr v-for="(point, index) in route.points" :key="index"><td>{{ index + 1 }}</td><td>{{ point.facilityName || point.facilityId }}</td><td>{{ point.arrivalTime }}</td><td>{{ point.departureTime }}</td><td :class="{ warning: point.timeWindowViolation }">{{ point.role !== 'MIDDLE' ? '场站／途经点' : point.timeWindowViolation ? '超窗' : '通过' }}</td></tr></tbody></table></div></details>
+              </article></div>
+              <RouteMapPanel :original-points="[]" :optimized-points="assignedTripWorkspace.result.routes.flatMap(route => route.points)" :route-layers="assignedTripResultLayers" :focus-legend-on-click="true" :show-original="false" optimized-label="趟次分组全部路线" />
             </template>
           </section>
 
@@ -2549,6 +2574,7 @@ import { balanceAssignmentPhases } from './assignmentPhases.js'
 import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTemplate.js'
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
+import { assignedTripWorkspaceMatches, assignedTripWorkspaceLayers, assignedTripWorkspaceWorkbook, resumeAssignedTripWorkspace } from './assignedTripWorkspace.js'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
 import PointIntegration from './components/PointIntegration.vue'
 import AssignedTripPlanning from './components/AssignedTripPlanning.vue'
@@ -2619,7 +2645,7 @@ const flowComparisonMismatch = computed(() => {
   if (template.routeId && String(template.routeId) !== String(flowAnalysisRouteId.value || '')) return '规划模板与当前所选岗位不一致，不能输出顺序拟合结论；请选回来源岗位。'
   return ''
 })
-async function captureFlowComparisonTemplate(label, routes, mapLayers = [], returnTrip = null, plannedMileage = null) {
+async function captureFlowComparisonTemplate(label, routes, mapLayers = [], returnTrip = null, plannedMileage = null, source = null) {
   if (flowComparisonCaptureLoading.value) return
   flowComparisonCaptureLoading.value = true
   flowComparisonCaptureError.value = ''
@@ -2662,7 +2688,7 @@ async function captureFlowComparisonTemplate(label, routes, mapLayers = [], retu
   if (!points.length) return
   const template = { label, unitId: selectedSplitCompany.value?.id, routeId: selectedSplitRoute.value?.id,
     vehicleCode: assignmentVehicleCode.value, parkingId: optimizeOptions.startFacilityId, points, mapLayers: plannedLayers,
-    plannedMileage: plannedMileage ? deepClone(plannedMileage) : null }
+    plannedMileage: plannedMileage ? deepClone(plannedMileage) : null, ...(source || {}) }
   if (!flowCompareMode.value) flowComparePreviousFilters.value = { startDate: flowAnalysisFilters.startDate, endDate: flowAnalysisFilters.endDate }
   flowComparisonTemplate.value = template
   flowShowPlanLayer.value = true
@@ -3464,6 +3490,9 @@ const insertionAllWeightsMissing = computed(() => {
 })
 const manualTripPlanning = shallowRef(null)
 const assignedTripPlanning = shallowRef(null)
+const assignedTripWorkspace = shallowRef(null)
+const assignedTripWorkspaceCurrent = computed(() => assignedTripWorkspaceMatches(assignedTripWorkspace.value, selectedSplitCompany.value?.id, selectedSplitRoute.value?.id))
+const assignedTripResultLayers = computed(() => assignedTripWorkspaceCurrent.value ? assignedTripWorkspaceLayers(assignedTripWorkspace.value) : [])
 const fixedMaster = ref(null)
 const planningView = ref('ASSIGNMENT')
 const fixedMasterRouteNo = ref(null)
@@ -3848,6 +3877,10 @@ function assignedTripResolver(options) {
 }
 
 function openAssignedTripPlanning() {
+  if (assignedTripWorkspaceCurrent.value) {
+    assignedTripPlanning.value = resumeAssignedTripWorkspace(assignedTripWorkspace.value)
+    return
+  }
   const route = selectedSplitRoute.value
   if (!route || !splitPlanPoints.value.length) return
   const options = deepClone(optimizeOptions)
@@ -3882,7 +3915,8 @@ function openAssignedTripPlanning() {
     unitName: selectedSplitCompany.value?.depName,
     originRouteId: route.id,
     originRouteName: route.routeName,
-    options, anchors, defaultStartKey, defaultEndKey,
+    options, anchors, defaultStartKey, defaultEndKey, returnToAssignment: true,
+    flowSource: { unitId: selectedSplitCompany.value?.id, routeId: route.id, vehicleCode: assignmentVehicleCode.value, parkingId: options.startFacilityId },
     schemes: assignmentVersions.value.filter(version => !version.scheduleDisabled).map(version => ({
       id: String(version.id), name: version.name,
       indices: [...version.selectedIndices].sort((a, b) => a - b),
@@ -3958,6 +3992,35 @@ function openSavedAssignedTripPlanning() {
     buildSchedules: buildRouteSchedules,
     resolve: assignedTripResolver(options)
   }
+}
+
+function applyAssignedTripWorkspace(workspace) {
+  if (!assignedTripWorkspaceMatches(workspace, selectedSplitCompany.value?.id, selectedSplitRoute.value?.id)) return
+  assignedTripWorkspace.value = workspace
+  assignedTripPlanning.value = null
+  planningView.value = 'GROUPED'
+}
+
+function compareAssignedTripWorkspace() {
+  if (!assignedTripWorkspaceCurrent.value) return
+  const workspace = assignedTripWorkspace.value
+  return captureFlowComparisonTemplate('趟次分组 · 当前完整方案', workspace.result.routes, assignedTripResultLayers.value,
+    null, workspace.payload.summary, workspace.context.flowSource)
+}
+
+async function exportAssignedTripWorkspace() {
+  if (!assignedTripWorkspaceCurrent.value || loading.value) return
+  const workspace = assignedTripWorkspace.value
+  const request = assignedTripWorkspaceWorkbook(workspace, new Date().toISOString(), toDateInput(new Date()))
+  await withLoading(async () => {
+    const response = await fetch('/api/optimize/assignment-export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
+    downloadBlob(await response.blob(), `${sanitizeFilename(workspace.payload.originRouteName || '路线')}-趟次分组方案-${toDateInput(new Date())}.xlsx`)
+  })
+}
+
+function saveAssignedTripWorkspace() {
+  if (assignedTripWorkspaceCurrent.value) openSaveDialog('保存趟次分组方案', deepClone(assignedTripWorkspace.value.payload))
 }
 
 function saveAssignedTripPlan(payload) {
@@ -5217,6 +5280,7 @@ function createAssignmentVersion(points, selectAll = false) {
 }
 
 function resetAssignmentVersions(points) {
+  assignedTripWorkspace.value = null
   fixedMaster.value = null
   fixedMasterMessage.value = ''
   assignmentBatchRunId += 1
