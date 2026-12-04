@@ -176,3 +176,16 @@ test('旧后端未采用道路基准时拒绝全排列结果，避免静默生�
   const exact = createAssignedTripEditorExact(road, async () => ({}))
   await assert.rejects(exact(points, {}, undefined, {}), /更新并重启后端/)
 })
+
+
+test('新增路段查询携带所属趟全部点位用于速度分类，不能把两点OD当成整趟转场', async () => {
+  const rows = fixture(), payload = buildAssignedTripSavePayload(scheduledAssignedTrips(rows, 360, violation), { points: [], capacityKg: 1000 }, [], [])
+  const draft = createManualDraft({ routes: payload.routes })
+  const requests = []
+  const road = createAssignedTripEditorRoad(rows, async (points, options) => {
+    requests.push(options.speedContextPoints.map(point => point.facilityId))
+    return { segments: [segment(points[0], points[1], 10)] }
+  })
+  await road([draft.routes[1].points[2], draft.routes[1].points[1]], {})
+  assert.deepEqual(requests, [[3, 4, 5, 3]])
+})

@@ -45,7 +45,9 @@ export async function optimizeTwoOpt({ draft, routeIndex, options, resolveRoad, 
       check()
       const a = points[i - 1], b = points[i], key = edgeKey(a, b)
       if (!edges.has(key)) {
-        const response = await resolveRoad([a, b], options, signal)
+        const source = baseline.routes.find(route => route.points.some(point => point.manualToken === a.manualToken)
+          && route.points.some(point => point.manualToken === b.manualToken))
+        const response = await resolveRoad([a, b], { ...options, speedContextPoints: source?.points || points }, signal)
         check()
         if (response.segments?.length !== 1) throw new Error('道路数据不完整')
         edges.set(key, response.segments[0])

@@ -23,7 +23,11 @@ export function createAssignedTripEditorRoad(routes, resolveRoad) {
       if (signal?.aborted) throw new DOMException('已取消调整', 'AbortError')
       const from = points[index - 1], to = points[index], key = keyFor(from, to)
       if (!edges.has(key)) {
-        const response = await resolveRoad([from, to], options, signal)
+        const tokenIndex = Number(String(from.manualToken || '').split(':')[0])
+        const byToken = from.manualToken?.includes(':') && Number.isInteger(tokenIndex) ? routes[tokenIndex] : null
+        const belongs = (route, point) => route.points.some(candidate => keyFor(candidate, candidate) === keyFor(point, point))
+        const source = byToken || routes.find(route => belongs(route, from) && belongs(route, to))
+        const response = await resolveRoad([from, to], { ...options, speedContextPoints: source?.points || points }, signal)
         if (signal?.aborted) throw new DOMException('已取消调整', 'AbortError')
         if (response.segments?.length !== 1 || !valid(response.segments[0])) throw new Error('新增路段缺少完整道路耗时，原方案保留。')
         edges.set(key, response.segments[0])

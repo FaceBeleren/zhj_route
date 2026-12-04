@@ -139,7 +139,7 @@ export async function repairAssignedTripOrder({ routes, startMinutes, isViolatio
       check()
       const key = edgeKey(points[i - 1], points[i])
       if (!cache.has(key)) {
-        const response = await resolveRoad([points[i - 1], points[i]], options, signal)
+        const response = await resolveRoad([points[i - 1], points[i]], { ...options, speedContextPoints: points }, signal)
         check()
         if (response.segments?.length !== 1 || !validSegment(response.segments[0]))
           throw new Error('候选道路数据不完整或使用直线降级，未采用修正结果。')

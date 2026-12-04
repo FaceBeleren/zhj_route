@@ -468,7 +468,23 @@ public class RouteOptimizeService {
         List<RoutePoint> points = toRoutePoints(rows);
         DistanceContext context = new DistanceContext(displayRoadPath, false);
         context.preload(points);
-        List<Map<String, Object>> segments = segmentViews(points, speedProfile(request), context);
+        SpeedProfile profile = speedProfile(request);
+        List<Map<String, Object>> segments = segmentViews(points, profile, context);
+        List<Map<String, Object>> speedRows = maps(request.get("speedContextPoints"));
+        List<RoutePoint> speedPoints = speedRows.isEmpty() ? points : toRoutePoints(speedRows);
+        // A two-point OD request is not itself a complete trip. Use actual roles
+        // for terminal classification and the full trip point set for density.
+        for (int i = 0; i < segments.size(); i++) {
+            boolean explicitRoles = rows.get(i).containsKey("role") || rows.get(i + 1).containsKey("role");
+            if (speedRows.isEmpty() && (points.size() != 2 || !explicitRoles)) continue;
+            boolean terminal = "START".equals(rows.get(i).get("role")) || "END".equals(rows.get(i + 1).get("role"));
+            double distance = toDouble(segments.get(i).get("distance"));
+            SpeedDecision speed = profile.forEdge(speedPoints, points.get(i), points.get(i + 1), terminal, distance);
+            segments.get(i).put("durationMinutes", round(minutes(distance, speed.kmh)));
+            segments.get(i).put("speedKmh", round(speed.kmh));
+            segments.get(i).put("speedClass", speed.speedClass);
+            segments.get(i).put("speedReason", speed.reason);
+        }
         Map<String, Object> result = new HashMap<String, Object>();
         result.put("displayMode", displayRoadPath ? "ROAD" : "DIRECT");
         result.put("segments", segments);
