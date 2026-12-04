@@ -99,7 +99,7 @@
 
     <template v-if="currentView === 'flow-analysis'">
       <section class="flow-analysis-shell">
-        <div v-if="flowCompareMode" class="panel" style="padding:16px"><button type="button" class="secondary" @click="leaveFlowExecutionCompare('position-assignment')">返回岗位分配</button><h2>岗位分配 / 执行对照</h2><p>规划来源：{{ flowComparisonTemplate?.label }} · {{ flowComparisonTemplate?.points.length || 0 }} 个收运点。选实际日期和车辆，按该车全天全部趟次的收运顺序对照。</p><p v-if="flowCompareMessage" class="flow-warning">{{ flowCompareMessage }}</p></div>
+        <div v-if="flowCompareMode" class="panel" style="padding:16px"><button type="button" class="secondary" @click="leaveFlowExecutionCompare('position-assignment')">返回岗位分配</button><h2>岗位分配 / 执行对照</h2><p>规划来源：{{ flowComparisonTemplate?.unitName || flowComparisonTemplate?.unitId }} · {{ flowComparisonTemplate?.routeName || flowComparisonTemplate?.routeId }} · {{ flowComparisonTemplate?.label }} · {{ flowComparisonTemplate?.points.length || 0 }} 个收运点。选实际日期和车辆，按该车全天全部趟次的收运顺序对照。</p><p v-if="flowCompareMessage" class="flow-warning">{{ flowCompareMessage }}</p></div>
         <section class="panel flow-analysis-filter-panel">
           <div class="panel-head">
             <div><h2>{{ flowCompareMode ? '查询当天执行流水' : '岗位全流程分析' }}</h2><span class="muted">{{ flowCompareMode ? '只查询所选日期的实际流水；规划模板顺序不受实际卸料趟界影响' : '当前岗位路线、道路优化、历史流水与候选多趟一次完成' }}</span></div>
@@ -254,6 +254,7 @@
             <p class="muted">{{ flowMapMode === 'ROAD' ? '道路折线是按流水点位顺序推算的路线，不是车辆实际行驶轨迹；折线测距不代表实际里程。' : '点位直线仅表示流水先后顺序，不代表道路或实际里程。' }} 同一设施重复出现只画一个标记，序号列出当前筛选趟次中的每次位置；多个趟次时跨趟连续编号，悬停可看车辆、趟次和各趟内序号。连线与测距始终保留每次流水事件。{{ flowShowCollectedOnly ? '当前仅隐藏纯途经点的标记，途经事件仍参与连线与测距。' : '当前包含收运与途经点的标记。' }}</p>
             <p v-if="flowActualMap.missingCoordinateCount" class="flow-warning">{{ flowActualMap.missingCoordinateCount }} 个流水事件缺少有效坐标，地图已跳过；相邻可绘点之间的连线仅表示先后顺序。</p>
             <p v-if="flowMapMode === 'ROAD' && flowRoadError" class="flow-warning">道路折线未完成：{{ flowRoadError }}。未用点位直线冒充道路。</p>
+            <p v-if="flowCompareMode && flowComparisonTemplate" class="muted">规划图层：{{ flowComparisonTemplate.unitName || flowComparisonTemplate.unitId }} · {{ flowComparisonTemplate.routeName || flowComparisonTemplate.routeId }}。可与任意公司、岗位的流水及 GPS 叠加；勾选“规划路线”显示，图例可多选规划各趟与实际各趟，不要求点位 ID 相同。</p>
             <RouteMapPanel v-if="flowMapViewportPoints.length" :key="'flow-actual-'+flowRunVersion+'-'+flowMapDay+'-'+flowMapCarCode+'-'+flowMapTripIndex+'-'+flowMapMode" :original-points="[]" :optimized-points="flowDisplayedPoints" :optimized-marker-points="flowMapMarkers" :viewport-points="flowDisplayedLayers.length ? [] : flowMapViewportPoints" :route-layers="flowDisplayedLayers" :focus-legend-on-click="true" :multi-select-legend="true" :legend-marker-points="flowLegendMarkerPoints" :playback-choices="flowPlaybackChoices" :display-choices="flowDisplayChoices" @toggle-display-choice="toggleFlowDisplayChoice" :show-original="false" :show-optimized-toggle="false" :show-playback="true" optimized-label="流水与 GPS 路线" />
             <div v-else-if="flowRoadLoading" class="empty">正在计算所选趟次的道路折线…</div>
             <div v-else-if="!flowRoadError" class="empty">当前筛选的趟次没有可绘制的有效坐标。</div>
@@ -2574,6 +2575,7 @@ import { balanceAssignmentPhases } from './assignmentPhases.js'
 import { maskFixedTripTemplate, buildFixedDailyRouteResult } from './fixedTripTemplate.js'
 import { buildSingleTripDetours, composeSingleTripDisplay, summarizeSingleTripMileage } from './singleTripDetours.js'
 import PlannedMileageCard from './components/PlannedMileageCard.vue'
+import { flowComparisonSourceMismatch, flowPlanningOverlayLayers } from './flowPlanningOverlay.js'
 import { assignedTripWorkspaceMatches, assignedTripWorkspaceLayers, assignedTripWorkspaceWorkbook, resumeAssignedTripWorkspace } from './assignedTripWorkspace.js'
 import ManualTripPlanning from './components/ManualTripPlanning.vue'
 import PointIntegration from './components/PointIntegration.vue'
@@ -2638,13 +2640,8 @@ function leaveFlowExecutionCompare(view) {
   }
   currentView.value = view
 }
-const flowComparisonMismatch = computed(() => {
-  const template = flowComparisonTemplate.value
-  if (!template) return ''
-  if (template.unitId && String(template.unitId) !== String(flowAnalysisCompanyId.value || '')) return '规划模板与实际岗位不属于同一公司，请选择对应公司。'
-  if (template.routeId && String(template.routeId) !== String(flowAnalysisRouteId.value || '')) return '规划模板与当前所选岗位不一致，不能输出顺序拟合结论；请选回来源岗位。'
-  return ''
-})
+const flowComparisonMismatch = computed(() => flowComparisonSourceMismatch(
+  flowComparisonTemplate.value, flowAnalysisCompanyId.value, flowAnalysisRouteId.value))
 async function captureFlowComparisonTemplate(label, routes, mapLayers = [], returnTrip = null, plannedMileage = null, source = null) {
   if (flowComparisonCaptureLoading.value) return
   flowComparisonCaptureLoading.value = true
@@ -2686,7 +2683,8 @@ async function captureFlowComparisonTemplate(label, routes, mapLayers = [], retu
     longitude: point.longitude, latitude: point.latitude,
     frequencyLabel: assignmentFrequencyLabel(point), frequencyTitle: assignmentFrequencyTitle(point) }))
   if (!points.length) return
-  const template = { label, unitId: selectedSplitCompany.value?.id, routeId: selectedSplitRoute.value?.id,
+  const template = { label, unitId: selectedSplitCompany.value?.id, unitName: selectedSplitCompany.value?.depName,
+    routeId: selectedSplitRoute.value?.id, routeName: selectedSplitRoute.value?.routeName,
     vehicleCode: assignmentVehicleCode.value, parkingId: optimizeOptions.startFacilityId, points, mapLayers: plannedLayers,
     plannedMileage: plannedMileage ? deepClone(plannedMileage) : null, ...(source || {}) }
   if (!flowCompareMode.value) flowComparePreviousFilters.value = { startDate: flowAnalysisFilters.startDate, endDate: flowAnalysisFilters.endDate }
@@ -2705,7 +2703,7 @@ async function captureFlowComparisonTemplate(label, routes, mapLayers = [], retu
     flowAnalysisRouteId.value = String(template.routeId)
     await handleFlowJobChange()
   } else {
-    flowCompareMessage.value = '当前公司岗位列表未找到来源岗位，请确认路线来源。'
+    flowCompareMessage.value = '当前公司岗位列表未找到规划来源岗位；可选择其他公司、岗位和车辆查询实际流水，规划路线仍可叠加展示。'
   }
   if (flowParkingLots.value.some(point => String(point.facilityId) === String(template.parkingId))) {
     flowReturnParkingId.value = String(template.parkingId)
@@ -3075,9 +3073,8 @@ const flowResolvedLayers = computed(() => {
   if (layers.some(layer => layer.points.length >= 2 && !cache.has(flowRoadKey(layer.points)))) return flowGpsVisibleLayers.value
   return [...layers.map(layer => ({ ...layer, segments: layer.points.length >= 2 ? cache.get(flowRoadKey(layer.points)) : [] })), ...flowGpsVisibleLayers.value]
 })
-const flowComparisonMapLayers = computed(() =>
-  flowCompareMode.value && !flowComparisonMismatch.value && flowShowPlanLayer.value
-    ? flowComparisonTemplate.value?.mapLayers || [] : [])
+const flowComparisonMapLayers = computed(() => flowPlanningOverlayLayers(
+  flowComparisonTemplate.value, flowCompareMode.value, flowShowPlanLayer.value))
 const flowDisplayedLayers = computed(() => [
   ...flowResolvedLayers.value.filter(layer => layer.gpsActual ? flowShowGpsLayer.value : flowShowRouteLayer.value),
   ...flowComparisonMapLayers.value
