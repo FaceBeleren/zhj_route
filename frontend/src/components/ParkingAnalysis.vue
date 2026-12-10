@@ -4,7 +4,7 @@
    <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || !routeId || !selectedCars.length || !dateValid" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
    <div class="parking-fields">
     <label><span>项目公司<ParameterHelp name="项目公司" text="先选择目标岗位所属的项目公司，可输入公司名称筛选。" /></span><input v-model="companyKeyword" :disabled="busy" placeholder="输入公司名称查找" @input="clearCompany" /><select v-model="unitId" :disabled="busy" @change="companyChanged"><option value="">请选择项目公司</option><option v-for="c in filteredCompanies" :key="c.id" :value="String(c.id)">{{c.depName}}</option></select></label>
-    <label><span>目标岗位<ParameterHelp name="目标岗位" text="车辆来自该岗位在所选日期范围内的真实执行流水，不是全公司车辆列表。" /></span><select v-model="routeId" :disabled="busy || !unitId || loading" @change="loadVehicles"><option value="">请选择岗位</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
+    <label><span>目标岗位<ParameterHelp name="目标岗位" text="选择岗位后，将正式配置的班次起止时间自动带入每日时间，可手动修改或清空。车辆来自该岗位在所选日期范围内的真实执行流水。" /></span><select v-model="routeId" :disabled="busy || !unitId || loading" @change="jobChanged"><option value="">请选择岗位</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
     <label><span>开始日期<ParameterHelp name="开始日期" text="查询开始日期，包含当天。日期范围最多62天；时间均按北京时间处理。" /></span><input v-model="form.startDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
     <label><span>结束日期<ParameterHelp name="结束日期" text="查询结束日期，包含当天，不能晚于今天。当天尚未结束的岗位流水可能缺少有效收车时间。" /></span><input v-model="form.endDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
    </div>
@@ -14,10 +14,10 @@
     <label><span>点位聚合半径（米）<ParameterHelp name="点位聚合半径（米）" text="停车点到候选热点中心的距离须严格小于该半径才可归组。中心会随成员移动，最终部分成员可能超界；可结合最大半径和分散警告检查。" /></span><input v-model.number="form.radius" type="number" min="5" max="1000" :disabled="busy" @change="invalidate" /></label>
     <label><span>最少出现天数<ParameterHelp name="最少出现天数" text="聚合后按出现的自然日数量筛选热点。同一天多次停车或多辆车停车只计一天；不满足天数门槛的热点不显示。" /></span><input v-model.number="form.minDays" type="number" min="1" max="62" :disabled="busy" @change="invalidate" /></label>
     <label><span>最少停车次数<ParameterHelp name="最少停车次数" text="聚合后按有效停车事件总次数筛选热点。同一天可以计多次；此条件与最少出现天数同时生效。" /></span><input v-model.number="form.minCount" type="number" min="1" :disabled="busy" @change="invalidate" /></label>
-    <label><span>分析时段<ParameterHelp name="分析时段" text="仅岗位执行时段：按该岗位流水的实际出车、收车时间过滤，不读取岗位名称中的班次时间；重叠时段合并。若流水记为00:00—23:59:59，过滤仍接近全天，页面会提示；缺少有效出收车时间的流水会跳过。执行日车辆全天：查询该岗位有执行记录日期的车辆全天停车。若填写每日时间，两种模式都会再与每日时间取交集。" /></span><select v-model="form.scope" :disabled="busy" @change="invalidate"><option value="job">仅岗位执行时段</option><option value="day">执行日车辆全天</option></select></label>
+    <label><span>分析时段<ParameterHelp name="分析时段" text="仅岗位执行时段：按该岗位流水的实际出车、收车时间过滤，不读取岗位名称中的班次时间；重叠时段合并。若流水记为00:00—23:59:59，过滤仍接近全天，页面会提示；缺少有效出收车时间的流水会跳过。执行日车辆全天：查询该岗位有执行记录日期的车辆全天停车。每日时间默认带入岗位当前正式班次配置，可手动调整；只要每日时间非空，两种模式都会再与它取交集。" /></span><select v-model="form.scope" :disabled="busy" @change="invalidate"><option value="job">仅岗位执行时段</option><option value="day">执行日车辆全天</option></select></label>
     <label><span>聚合方式<ParameterHelp name="聚合方式" text="最近中心＋迭代校正：先将停车点加入半径内最近的热点并更新平均坐标，再最多8轮重新分配到最近中心、重算中心，归属不变时提前结束。旧算法：半径内有多个候选时优先加入停车次数最多的组。两者均不自动合并已形成的热点，也不保证全局最优。" /></span><select v-model="form.algorithm" :disabled="busy" @change="invalidate"><option value="nearest">最近中心 + 迭代校正</option><option value="legacy">旧算法：高频组优先</option></select></label>
    </div>
-   <div class="parking-time-filter"><strong>每日时间（可选）<ParameterHelp name="每日时间" text="为查询范围内的每一天增加一个重复的班次时间窗口，例如02:00—11:00。必须同时填写开始和结束；留空表示不限，结束早于开始表示跨午夜。它与岗位执行时段取交集：流水01:30—12:00、每日02:00—11:00，最终只分析02:00—11:00。流水若记成全天，可用此项收窄到实际班次；切换全天模式后仍受此项限制。" /></strong><input v-model="form.dailyStart" aria-label="每日开始时间" type="time" :disabled="busy" @change="invalidate" /><span>至</span><input v-model="form.dailyEnd" aria-label="每日结束时间" type="time" :disabled="busy" @change="invalidate" /><button class="secondary" :disabled="busy" @click="form.dailyStart='';form.dailyEnd='';invalidate()">不限</button><small>用于按班次进一步过滤；结束早于开始表示跨午夜。</small></div>
+   <div class="parking-time-filter"><strong>每日时间（可选）<ParameterHelp name="每日时间" text="选择岗位时自动读取正式配置的班次起止时间，不解析岗位名称。可手动调整，切换日期不会覆盖手动值，切换岗位会重新带入。使用的是当前配置，不代表历史每日排班。为查询范围内每一天设置重复时间窗口，例如02:00—11:00。必须同时填写开始和结束；留空表示不限，结束早于开始表示跨午夜。它与岗位执行时段取交集：流水01:30—12:00、每日02:00—11:00，最终只分析02:00—11:00。流水若记成全天，可用此项收窄到实际班次；切换全天模式后仍受此项限制。" /></strong><input v-model="form.dailyStart" aria-label="每日开始时间" type="time" :disabled="busy" @change="invalidate" /><span>至</span><input v-model="form.dailyEnd" aria-label="每日结束时间" type="time" :disabled="busy" @change="invalidate" /><button class="secondary" :disabled="busy" @click="form.dailyStart='';form.dailyEnd='';invalidate()">不限</button><small>{{dailyTimeHint}}</small></div>
    <p class="parking-note">一次最多62天、186个车辆日。岗位时段使用流水出收车时间，重叠时段合并；“全天”仅查询该岗位有执行记录的日期。停车热点用于分析停靠行为。</p>
    <p v-if="!dateValid" class="parking-error">请选择不晚于今天的有效日期范围，最多62天。</p>
    <p v-if="error" class="parking-error" role="alert">{{error}}</p>
@@ -48,13 +48,35 @@ const form=reactive({startDate:monthAgo,endDate:today,stopMinutes:2,radius:50,mi
 const companies=ref([]), companyKeyword=ref(''), unitId=ref(''), jobs=ref([]), routeId=ref(''), vehicles=ref([]), selectedCars=ref([])
 const loading=ref(false), busy=ref(false), error=ref(''), task=ref(null), selectedId=ref(''), planPoints=ref([]), planWarning=ref(''), showRaw=ref(true),showPlan=ref(true)
 let version=0, disposed=false, timer=null, resolveWait=null
+function normalizeShiftTime(value){
+ const m=String(value || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/)
+ return m && Number(m[1])<24 && Number(m[2])<60 ? m[1].padStart(2,'0')+':'+m[2] : ''
+}
+const configuredShift=computed(()=>{
+ const job=jobs.value.find(j=>String(j.id)===routeId.value)
+ const start=normalizeShiftTime(job?.workBeginTime),end=normalizeShiftTime(job?.workEndTime)
+ return start && end && start!==end ? {start,end} : null
+})
+const dailyTimeHint=computed(()=>{
+ if(!routeId.value)return '选择岗位后自动带入正式班次；可手动调整或设为不限。'
+ const shift=configuredShift.value
+ const source=shift ? '岗位正式班次：'+shift.start+'—'+shift.end+'（当前配置）。' : '岗位未配置有效班次时间，可手动填写。'
+ return source+' 每日时间与岗位流水时段取交集；结束早于开始表示跨午夜。'
+})
+function resetDailyTime(){form.dailyStart='';form.dailyEnd=''}
+function jobChanged(){
+ const shift=configuredShift.value
+ form.dailyStart=shift?.start || '';form.dailyEnd=shift?.end || ''
+ return loadVehicles()
+}
 const result=computed(()=>task.value?.result), groups=computed(()=>result.value?.groups || []), selected=computed(()=>groups.value.find(g=>g.id===selectedId.value))
 const terminal=computed(()=>task.value && !['QUEUED','RUNNING'].includes(task.value.status))
 const filteredCompanies=computed(()=>companies.value.filter(c=>c.depName?.includes(companyKeyword.value)||String(c.id)===unitId.value))
 const dateValid=computed(()=>form.startDate && form.endDate && form.endDate>=form.startDate && form.endDate<=today && (Date.parse(form.endDate)-Date.parse(form.startDate))/86400000<62)
 function invalidate(){ task.value=null; selectedId.value=''; error.value='' }
-function clearCompany(){ version++;unitId.value='';routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false;invalidate() }
+function clearCompany(){ resetDailyTime();version++;unitId.value='';routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false;invalidate() }
 async function companyChanged(){
+ resetDailyTime()
  const run=++version;routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];invalidate()
  if(!unitId.value)return
  loading.value=true
