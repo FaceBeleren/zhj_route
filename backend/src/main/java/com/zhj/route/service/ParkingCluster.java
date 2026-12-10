@@ -10,8 +10,13 @@ public final class ParkingCluster {
         public String carCode, day;
         public double longitude, latitude;
         public long startTime, endTime;
+        public long originalStartTime, originalEndTime;
         public Event(String car, double lng, double lat, long start, long end) {
+            this(car,lng,lat,start,end,start,end);
+        }
+        public Event(String car, double lng, double lat, long start, long end, long originalStart, long originalEnd) {
             carCode=car; longitude=lng; latitude=lat; startTime=start; endTime=end;
+            originalStartTime=originalStart; originalEndTime=originalEnd;
             day=Instant.ofEpochMilli(start).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
         }
         public double getMinutes() { return (endTime-startTime)/60000.0; }

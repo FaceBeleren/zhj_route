@@ -27,4 +27,12 @@ class ParkingClusterTest {
         List<long[]> rows=ParkingAnalysisService.intersections(10,100,Arrays.asList(new long[]{0,40},new long[]{30,60},new long[]{70,120}));
         assertEquals(2,rows.size());assertArrayEquals(new long[]{10,60},rows.get(0));assertArrayEquals(new long[]{70,100},rows.get(1));
     }
+    @Test void preservesOriginalTimesWithoutChangingEffectiveStatistics() {
+        ParkingCluster.Event e=new ParkingCluster.Event("A",118,36.8,120000L,300000L,60000L,420000L);
+        assertEquals(60000L,e.originalStartTime);assertEquals(420000L,e.originalEndTime);
+        assertEquals(3.0,e.getMinutes(),.001);
+        Map<String,Object> group=ParkingCluster.cluster(Collections.singletonList(e),50,false,1,1).get(0);
+        assertEquals(3.0,(Double)group.get("totalMinutes"),.001);
+    }
+
 }

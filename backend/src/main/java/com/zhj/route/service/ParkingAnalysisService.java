@@ -96,6 +96,7 @@ public class ParkingAnalysisService {
                         double lng=((Number)r.get("longitude")).doubleValue(), lat=((Number)r.get("latitude")).doubleValue();
                         long a=((Number)r.get("startTime")).longValue(), b=((Number)r.get("endTime")).longValue();
                         if(!Double.isFinite(lng)||!Double.isFinite(lat)||lng==0||lat==0||Math.abs(lng)>180||Math.abs(lat)>90||a<=0||b<=a) { invalidEvents++; continue; }
+                        long originalStart=a, originalEnd=b;
                         long ds=LocalDate.parse(day).atStartOfDay(CHINA).toInstant().toEpochMilli(); a=Math.max(a,ds); b=Math.min(b,ds+86400000L);
                         List<long[]> intervals="day".equals(t.request.get("scope"))?Collections.singletonList(new long[]{a,b}):intersections(a,b,entry.getValue());
                         String dailyStart=text(t.request.get("dailyStart")), dailyEnd=text(t.request.get("dailyEnd"));
@@ -107,7 +108,7 @@ public class ParkingAnalysisService {
                         for(long[] interval:intervals) {
                             if(interval[1]-interval[0]<minutes*60000L) continue;
                             String signature=car+"|"+interval[0]+"|"+interval[1]+"|"+lng+"|"+lat;
-                            if(unique.add(signature)) { events.add(new ParkingCluster.Event(car,lng,lat,interval[0],interval[1])); accepted++; }
+                            if(unique.add(signature)) { events.add(new ParkingCluster.Event(car,lng,lat,interval[0],interval[1],originalStart,originalEnd)); accepted++; }
                         }
                     }
                     coverageRow.put("status","SUCCESS"); coverageRow.put("rawCount",raw.size()); coverageRow.put("eventCount",accepted); coverageRow.put("cached",cached);
@@ -124,7 +125,7 @@ public class ParkingAnalysisService {
             Map<String,Object> result=new LinkedHashMap<>();
             result.put("groups",groups); result.put("eventCount",events.size()); result.put("hotspotCount",groups.size()); result.put("coverage",coverage);
             result.put("successfulVehicleDays",coverage.size()-failed); result.put("failedVehicleDays",failed); result.put("invalidEvents",invalidEvents); result.put("invalidWindows",invalidWindows); result.put("fullDayWindows",fullDayWindows);
-            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v1"); result.put("parameters",t.request);
+            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v2"); result.put("parameters",t.request);
             t.result=result;
             t.status=failed>0?(failed==coverage.size()?"FAILED":"PARTIAL"):"SUCCESS";
             t.message=windows.isEmpty()?"没有可分析的岗位执行时段":failed>0?"部分车辆日查询失败，请查看数据完整性":"分析完成";
