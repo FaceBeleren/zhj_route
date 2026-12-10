@@ -5,7 +5,7 @@
     <div v-if="!ready" class="parking-map-fallback">
       <svg v-if="all.length" viewBox="0 0 900 520" aria-label="停车热点坐标预览">
         <circle v-for="(p,i) in plan" :key="'plan'+i" :cx="x(p.longitude)" :cy="y(p.latitude)" r="4" fill="#16a34a" />
-        <circle v-for="(e,i) in raw" :key="'raw'+i" :cx="x(e.longitude)" :cy="y(e.latitude)" r="2.5" fill="#94a3b8" :opacity="activeEvent?0.25:1" />
+        <circle v-for="(e,i) in raw" :key="'raw'+i" :cx="x(e.longitude)" :cy="y(e.latitude)" r="2.5" fill="#94a3b8" />
         <g v-for="g in groups" :key="g.id" class="parking-map-point" @click="$emit('select',g.id)">
           <circle :cx="x(g.longitude)" :cy="y(g.latitude)" :r="selected===g.id?12:8" :fill="selected===g.id?'#ea580c':'#2563eb'" stroke="white" stroke-width="2" />
           <text :x="x(g.longitude)+12" :y="y(g.latitude)-8" font-size="13">{{ g.id }} · {{ g.dayCount }}天</text>
@@ -42,7 +42,7 @@ async function draw(){
   if(!map){map=new B.Map(el.value);map.centerAndZoom(new B.Point(118.04,36.85),13);map.enableScrollWheelZoom();map.addControl(new B.NavigationControl());map.addControl(new B.ScaleControl())}
   map.clearOverlays()
   for(const p of props.plan){const m=new B.Circle(new B.Point(p.longitude,p.latitude),12,{strokeColor:'#16a34a',fillColor:'#16a34a',fillOpacity:.7,strokeWeight:1});map.addOverlay(m)}
-  for(const p of props.raw){const m=new B.Circle(new B.Point(p.longitude,p.latitude),5,{strokeColor:'#64748b',fillColor:'#94a3b8',fillOpacity:props.activeEvent ? 0.2 : 0.7,strokeOpacity:props.activeEvent ? 0.2 : 1,strokeWeight:1});map.addOverlay(m)}
+  for(const p of props.raw){const m=new B.Circle(new B.Point(p.longitude,p.latitude),5,{strokeColor:'#64748b',fillColor:'#94a3b8',fillOpacity:0.7,strokeOpacity:1,strokeWeight:1});map.addOverlay(m)}
   for(const g of props.groups){
    const pos=new B.Point(g.longitude,g.latitude), active=props.selected===g.id, color=active?'#ea580c':'#2563eb'
    if(active)map.addOverlay(new B.Circle(pos,props.radius,{strokeColor:color,fillColor:color,fillOpacity:.08,strokeWeight:1}))
