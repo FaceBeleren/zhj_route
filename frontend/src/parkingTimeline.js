@@ -9,20 +9,22 @@ export function timelineTick(minutes) {
   const clock = ((Math.round(minutes) % 1440) + 1440) % 1440
   return (day > 0 ? '次日 ' : day < 0 ? '前日 ' : '') + String(Math.floor(clock / 60)).padStart(2, '0') + ':' + String(clock % 60).padStart(2, '0')
 }
-export function buildParkingTimeline(events, parameters = {}, fullRange = false) {
+export function buildParkingTimeline(events, parameters = {}, fullRange = false, options = {}) {
   const start = clockMinutes(parameters.dailyStart), end = clockMinutes(parameters.dailyEnd)
   const overnight = start != null && end != null && start > end
   const anchor = overnight ? start : 0
+  const rowMode = options.rowMode || 'date'
   const grouped = new Map()
   for (const [index, event] of events.entries()) {
     const a = Number(event.startTime), b = Number(event.endTime)
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) continue
     const day = parkingDay(a - anchor * MINUTE)
-    const midnight = Date.parse(day + 'T00:00:00+08:00')
+    const midnight = Date.parse((rowMode === 'hotspot' ? options.selectedDate || day : day) + 'T00:00:00+08:00')
+    const rowKey = rowMode === 'hotspot' ? (event.hotspotVisible && event.hotspotId ? event.hotspotId : '_unqualified') : day
     const hasOriginal = Number(event.originalStartTime) > 0 && Number(event.originalEndTime) > Number(event.originalStartTime)
     const originalStart = hasOriginal ? Number(event.originalStartTime) : a
     const originalEnd = hasOriginal ? Number(event.originalEndTime) : b
-    const row = grouped.get(day) || new Map()
+    const row = grouped.get(rowKey) || new Map()
     const key = event.carCode + '|' + originalStart + '|' + originalEnd
     let bar = row.get(key)
     if (!bar) {
@@ -30,10 +32,10 @@ export function buildParkingTimeline(events, parameters = {}, fullRange = false)
       row.set(key, bar)
     }
     bar.segments.push({ start: (a - midnight) / MINUTE, end: (b - midnight) / MINUTE, index })
-    grouped.set(day, row)
+    grouped.set(rowKey, row)
   }
   let offset = 0
-  const rows = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) => {
+  const rows = [...grouped].sort(([a], [b]) => rowMode === 'hotspot' ? 0 : a.localeCompare(b)).map(([key, items]) => {
     const bars = [...items.values()].sort((a, b) => a.start - b.start || a.carCode.localeCompare(b.carCode))
     const lanes = []
     for (const bar of bars) {
@@ -43,7 +45,7 @@ export function buildParkingTimeline(events, parameters = {}, fullRange = false)
       bar.lane = lane
     }
     const height = Math.max(40, lanes.length * 25 + 14)
-    const row = { day, bars, y: offset, height }
+    const row = { day: rowMode === 'hotspot' ? options.selectedDate : key, key, label: rowMode === 'hotspot' ? (key === '_unqualified' ? '未达热点门槛' : key) : key, hotspotId: rowMode === 'hotspot' && key !== '_unqualified' ? key : '', bars, y: offset, height }
     offset += height
     return row
   })

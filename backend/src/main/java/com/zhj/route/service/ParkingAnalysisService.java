@@ -119,16 +119,17 @@ public class ParkingAnalysisService {
                 if(events.size()>50000) throw new IllegalArgumentException("停车事件超过50000条，请缩短查询范围");
             }
             check(t); t.message="正在聚合停车点";
-            List<Map<String,Object>> groups=ParkingCluster.cluster(events,number(t.request,"radius",50,5,1000),"legacy".equals(t.request.get("algorithm")),(int)number(t.request,"minDays",1,1,62),(int)number(t.request,"minCount",1,1,100000));
+            List<Map<String,Object>> allGroups=ParkingCluster.cluster(events,number(t.request,"radius",50,5,1000),"legacy".equals(t.request.get("algorithm")),1,1);
+            List<Map<String,Object>> groups=ParkingCluster.visibleGroups(allGroups,(int)number(t.request,"minDays",1,1,62),(int)number(t.request,"minCount",1,1,100000));
             check(t);
             long failed=coverage.stream().filter(r->"FAILED".equals(r.get("status"))).count();
             Map<String,Object> result=new LinkedHashMap<>();
-            result.put("groups",groups); result.put("eventCount",events.size()); result.put("hotspotCount",groups.size()); result.put("coverage",coverage);
+            result.put("groups",groups); result.put("events",events); result.put("eventCount",events.size()); result.put("hotspotCount",groups.size()); result.put("coverage",coverage);
             result.put("successfulVehicleDays",coverage.size()-failed); result.put("failedVehicleDays",failed); result.put("invalidEvents",invalidEvents); result.put("invalidWindows",invalidWindows); result.put("fullDayWindows",fullDayWindows);
-            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v2"); result.put("parameters",t.request);
+            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v3"); result.put("parameters",t.request);
             t.result=result;
             t.status=failed>0?(failed==coverage.size()?"FAILED":"PARTIAL"):"SUCCESS";
-            t.message=windows.isEmpty()?"没有可分析的岗位执行时段":failed>0?"部分车辆日查询失败，请查看数据完整性":"分析完成";
+            t.message=windows.isEmpty()?"没有可分析的岗位执行时段":failed>0?"部分车辆日期查询失败，本次结果未覆盖全部所选数据":"分析完成";
         } catch(CancellationException e) { t.status="CANCELLED"; t.message="已停止分析"; }
         catch(Exception e) { t.status="FAILED"; t.message=e.getMessage(); }
     }

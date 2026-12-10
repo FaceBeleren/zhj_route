@@ -35,4 +35,14 @@ class ParkingClusterTest {
         assertEquals(3.0,(Double)group.get("totalMinutes"),.001);
     }
 
+    @Test void retainsIdentifiedEventsBelowHotspotThreshold() {
+        ParkingCluster.Event a=event("2026-12-01","A",118,2), b=event("2026-12-02","A",118,2), hidden=event("2026-12-01","A",119,2);
+        List<Map<String,Object>> all=ParkingCluster.cluster(Arrays.asList(a,b,hidden),50,false,1,1);
+        List<Map<String,Object>> visible=ParkingCluster.visibleGroups(all,2,2);
+        assertEquals(1,visible.size());assertEquals("P1",a.hotspotId);assertTrue(a.hotspotVisible);
+        assertEquals("U1",hidden.hotspotId);assertFalse(hidden.hotspotVisible);
+        assertNotEquals(a.eventId,hidden.eventId);
+        assertEquals(a.eventId,event("2026-12-01","A",118,2).eventId);
+    }
+
 }

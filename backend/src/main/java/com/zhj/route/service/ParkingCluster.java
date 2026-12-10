@@ -7,7 +7,8 @@ import java.util.stream.Collectors;
 /** 停车事件聚合，保留每次事件及日期证据。 */
 public final class ParkingCluster {
     public static class Event {
-        public String carCode, day;
+        public String carCode, day, eventId, hotspotId;
+        public boolean hotspotVisible;
         public double longitude, latitude;
         public long startTime, endTime;
         public long originalStartTime, originalEndTime;
@@ -17,6 +18,7 @@ public final class ParkingCluster {
         public Event(String car, double lng, double lat, long start, long end, long originalStart, long originalEnd) {
             carCode=car; longitude=lng; latitude=lat; startTime=start; endTime=end;
             originalStartTime=originalStart; originalEndTime=originalEnd;
+            eventId=UUID.nameUUIDFromBytes((car+"|"+start+"|"+end+"|"+lng+"|"+lat).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
             day=Instant.ofEpochMilli(start).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
         }
         public double getMinutes() { return (endTime-startTime)/60000.0; }
@@ -100,6 +102,20 @@ public final class ParkingCluster {
                 .thenComparing(Comparator.comparingInt((Map<String,Object> r)->(Integer)r.get("count")).reversed()));
         for(int i=0;i<result.size();i++) result.get(i).put("id","P"+(i+1));
         return result;
+    }
+    /** 仅过滤热点列表，所有原始事件继续保留身份与分组，供日期视角使用。 */
+    public static List<Map<String,Object>> visibleGroups(List<Map<String,Object>> all, int minDays, int minCount) {
+        List<Map<String,Object>> visible=new ArrayList<>(); int hidden=0;
+        for(Map<String,Object> group:all) {
+            boolean qualifies=((Number)group.get("dayCount")).intValue()>=minDays && ((Number)group.get("count")).intValue()>=minCount;
+            String id=qualifies?"P"+(visible.size()+1):"U"+(++hidden);
+            group.put("id",id);
+            for(Object value:(List<?>)group.get("events")) {
+                Event event=(Event)value; event.hotspotId=id; event.hotspotVisible=qualifies;
+            }
+            if(qualifies)visible.add(group);
+        }
+        return visible;
     }
     private ParkingCluster() {}
 }
