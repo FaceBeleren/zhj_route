@@ -1,0 +1,103 @@
+<template>
+ <div class="parking-analysis">
+  <section class="panel parking-filter">
+   <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || !routeId || !selectedCars.length || !dateValid" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
+   <div class="parking-fields">
+    <label>项目公司<input v-model="companyKeyword" :disabled="busy" placeholder="输入公司名称查找" @input="clearCompany" /><select v-model="unitId" :disabled="busy" @change="companyChanged"><option value="">请选择项目公司</option><option v-for="c in filteredCompanies" :key="c.id" :value="String(c.id)">{{c.depName}}</option></select></label>
+    <label>目标岗位<select v-model="routeId" :disabled="busy || !unitId || loading" @change="loadVehicles"><option value="">请选择岗位</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
+    <label>开始日期<input v-model="form.startDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
+    <label>结束日期<input v-model="form.endDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
+   </div>
+   <div class="parking-vehicles"><div><strong>执行车辆</strong><span>按所选岗位和日期的真实流水获取，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
+   <div class="parking-fields parking-parameters">
+    <label>最短停车（分钟）<input v-model.number="form.stopMinutes" type="number" min="1" max="120" step="1" :disabled="busy" @change="invalidate" /></label>
+    <label>点位聚合半径（米）<input v-model.number="form.radius" type="number" min="5" max="1000" :disabled="busy" @change="invalidate" /></label>
+    <label>最少出现天数<input v-model.number="form.minDays" type="number" min="1" max="62" :disabled="busy" @change="invalidate" /></label>
+    <label>最少停车次数<input v-model.number="form.minCount" type="number" min="1" :disabled="busy" @change="invalidate" /></label>
+    <label>分析时段<select v-model="form.scope" :disabled="busy" @change="invalidate"><option value="job">仅岗位执行时段</option><option value="day">执行日车辆全天</option></select></label>
+    <label>聚合方式<select v-model="form.algorithm" :disabled="busy" @change="invalidate"><option value="nearest">最近中心 + 迭代校正</option><option value="legacy">旧算法：高频组优先</option></select></label>
+   </div>
+   <div class="parking-time-filter"><strong>每日时间（可选）</strong><input v-model="form.dailyStart" aria-label="每日开始时间" type="time" :disabled="busy" @change="invalidate" /><span>至</span><input v-model="form.dailyEnd" aria-label="每日结束时间" type="time" :disabled="busy" @change="invalidate" /><button class="secondary" :disabled="busy" @click="form.dailyStart='';form.dailyEnd='';invalidate()">不限</button><small>用于按班次进一步过滤；结束早于开始表示跨午夜。</small></div>
+   <p class="parking-note">一次最多62天、186个车辆日。岗位时段使用流水出收车时间，重叠时段合并；“全天”仅查询该岗位有执行记录的日期。停车热点用于分析停靠行为。</p>
+   <p v-if="!dateValid" class="parking-error">请选择不晚于今天的有效日期范围，最多62天。</p>
+   <p v-if="error" class="parking-error" role="alert">{{error}}</p>
+  </section>
+  <section v-if="task" class="panel parking-progress" role="status"><div><strong>{{task.message}}</strong><span>{{task.completed || 0}} / {{task.total || 0}} 个车辆日</span></div><progress :value="terminal?100:task.total?Math.round(task.completed/task.total*95):2" max="100"></progress><p v-if="task.status==='PARTIAL' || task.status==='FAILED'" class="parking-error">查询未全部成功，请查看下方数据完整性；失败日期不计为“没有停车”。</p></section>
+  <template v-if="result">
+   <section class="parking-summary"><article><span>有效停车事件</span><strong>{{result.eventCount}}</strong></article><article><span>筛选后停车热点</span><strong>{{groups.length}}</strong></article><article><span>查询成功 / 失败车辆日</span><strong>{{result.successfulVehicleDays}} / {{result.failedVehicleDays}}</strong></article><article><span>选中热点出现天数</span><strong>{{selected?.dayCount || '—'}}</strong></article></section>
+   <p v-if="result.fullDayWindows && result.parameters.scope==='job'" class="parking-error">有{{result.fullDayWindows}}条岗位流水覆盖近全天，流水时段无法区分其他班次。{{result.parameters.dailyStart?'本次已叠加每日时间过滤。':'可填写“每日时间”进一步筛选。'}}</p>
+   <p v-if="result.invalidWindows" class="parking-error">有{{result.invalidWindows}}条岗位流水缺少有效出收车时段。{{result.parameters.scope==='job'?'本次已跳过这些时段，可能包括尚未结束的当日流水；可切换全天模式查询。':'全天模式按执行日期回退查询。'}}</p>
+   <p class="parking-note">本次：{{result.parameters.startDate}} 至 {{result.parameters.endDate}} · {{result.parameters.radius}}米 · 停车≥{{result.parameters.stopMinutes}}分钟 · {{result.parameters.scope==='job'?'岗位流水时段':'执行日全天'}}{{result.parameters.dailyStart?' · 每日 '+result.parameters.dailyStart+'—'+result.parameters.dailyEnd:''}}。出现天数按自然日去重，多车同一天只算一天。</p>
+   <div class="parking-results">
+    <ParkingMap :groups="groups" :selected="selectedId" :raw="showRaw?(selected?.events || []):[]" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="selectedId=$event" />
+    <section class="panel parking-hotspots"><div class="parking-list-head"><h3>热点列表</h3><label><input v-model="showRaw" type="checkbox" />选中热点原始停车</label><label><input v-model="showPlan" type="checkbox" />规划点</label></div><p v-if="planWarning" class="parking-error">{{planWarning}}</p><p v-if="!groups.length" class="parking-note">当前条件下没有停车热点，可降低最少出现天数或停车时长后重试。</p><div class="parking-table-scroll"><table><thead><tr><th>热点</th><th>天数</th><th>次数</th><th>中位时长</th><th>最大半径</th></tr></thead><tbody><tr v-for="g in groups" :key="g.id" :class="{selected:selectedId===g.id}" tabindex="0" @click="selectedId=g.id" @keydown.enter="selectedId=g.id"><td>{{g.id}} <span v-if="g.dispersed" title="组内有停车点超出聚合半径">⚠</span></td><td>{{g.dayCount}}</td><td>{{g.count}}</td><td>{{n(g.medianMinutes)}}分</td><td>{{n(g.maxRadiusMeters)}}米</td></tr></tbody></table></div></section>
+   </div>
+   <section v-if="selected" class="panel parking-detail"><div class="parking-heading"><div><h3>{{selected.id}} · 停车明细</h3><p>{{selected.cars.join('、')}} · {{selected.dayCount}}天 / {{selected.count}}次 · 平均{{n(selected.averageMinutes)}}分钟 · 累计{{n(selected.totalMinutes)}}分钟</p></div><span>{{selected.longitude.toFixed(6)}}, {{selected.latitude.toFixed(6)}}</span></div><p class="parking-note">出现日期：{{selected.days.join('、')}}</p><p v-if="selected.dispersed" class="parking-error">该组存在超过聚合半径的成员，请结合原始停车位置检查。半径约束归属过程，中心移动后成员可能超界。</p><div class="parking-table-scroll"><table><thead><tr><th>日期</th><th>车辆</th><th>开始时间</th><th>结束时间</th><th>停车时长</th><th>经度</th><th>纬度</th></tr></thead><tbody><tr v-for="(e,i) in selected.events" :key="i"><td>{{e.day}}</td><td>{{e.carCode}}</td><td>{{time(e.startTime)}}</td><td>{{time(e.endTime)}}</td><td>{{n(e.minutes)}}分钟</td><td>{{e.longitude.toFixed(6)}}</td><td>{{e.latitude.toFixed(6)}}</td></tr></tbody></table></div></section>
+   <details class="panel parking-coverage"><summary>数据完整性 · {{coverage.length}}个车辆日 · 无效停车{{result.invalidEvents}}条 · 缺失或无效岗位时段{{result.invalidWindows}}条</summary><p class="parking-note">成功但没有停车与接口失败分别记录。缓存保留1小时；结果保存在当前会话，可导出JSON。</p><div class="parking-table-scroll"><table><thead><tr><th>日期</th><th>车辆</th><th>状态</th><th>上游停车数</th><th>时段内有效数</th><th>说明</th></tr></thead><tbody><tr v-for="r in coverage" :key="r.carCode+r.day"><td>{{r.day}}</td><td>{{r.carCode}}</td><td>{{r.status==='SUCCESS'?'成功':'失败'}}</td><td>{{r.rawCount ?? '—'}}</td><td>{{r.eventCount ?? '—'}}</td><td>{{r.message || (r.cached?'使用缓存':'实时查询')}}</td></tr></tbody></table></div></details>
+  </template>
+  <section v-else-if="!busy" class="panel parking-empty"><h3>先选一个目标岗位</h3><p>选择日期和执行车辆，分析多天停车的重复位置。结果会显示热点分布、出现日期与每一次停车。</p></section>
+ </div>
+</template>
+<script setup>
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import ParkingMap from './ParkingMap.vue'
+const props=defineProps({api:{type:Function,required:true}})
+const dateString=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(d)
+const today=dateString(new Date()), monthAgo=dateString(new Date(Date.now()-29*86400000))
+const form=reactive({startDate:monthAgo,endDate:today,stopMinutes:2,radius:50,minDays:2,minCount:2,scope:'job',algorithm:'nearest',dailyStart:'',dailyEnd:''})
+const companies=ref([]), companyKeyword=ref(''), unitId=ref(''), jobs=ref([]), routeId=ref(''), vehicles=ref([]), selectedCars=ref([])
+const loading=ref(false), busy=ref(false), error=ref(''), task=ref(null), selectedId=ref(''), planPoints=ref([]), planWarning=ref(''), showRaw=ref(true),showPlan=ref(true)
+let version=0, disposed=false, timer=null, resolveWait=null
+const result=computed(()=>task.value?.result), groups=computed(()=>result.value?.groups || []), selected=computed(()=>groups.value.find(g=>g.id===selectedId.value))
+const coverage=computed(()=>result.value?.coverage || task.value?.coverage || [])
+const terminal=computed(()=>task.value && !['QUEUED','RUNNING'].includes(task.value.status))
+const filteredCompanies=computed(()=>companies.value.filter(c=>c.depName?.includes(companyKeyword.value)||String(c.id)===unitId.value))
+const dateValid=computed(()=>form.startDate && form.endDate && form.endDate>=form.startDate && form.endDate<=today && (Date.parse(form.endDate)-Date.parse(form.startDate))/86400000<62)
+function invalidate(){ task.value=null; selectedId.value=''; error.value='' }
+function clearCompany(){ version++;unitId.value='';routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false;invalidate() }
+async function companyChanged(){
+ const run=++version;routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];invalidate()
+ if(!unitId.value)return
+ loading.value=true
+ try{const rows=await props.api('/api/companies/'+unitId.value+'/routes?dataType=1');if(run===version)jobs.value=rows || []}
+ catch(e){if(run===version)error.value=e.message}finally{if(run===version)loading.value=false}
+}
+async function loadVehicles(){
+ const run=++version;invalidate();vehicles.value=[];selectedCars.value=[];planPoints.value=[];planWarning.value=''
+ if(!routeId.value || !dateValid.value){loading.value=false;return}
+ loading.value=true
+ try{
+  const query=new URLSearchParams({unitId:unitId.value,routeId:routeId.value,startDate:form.startDate,endDate:form.endDate})
+  const [cars,points]=await Promise.allSettled([props.api('/api/flow-analysis/vehicles?'+query),props.api('/api/routes/'+routeId.value+'/plan-points')])
+  if(run!==version)return
+  if(cars.status==='rejected')throw cars.reason
+  vehicles.value=cars.value || [];selectedCars.value=vehicles.value.map(v=>v.carCode)
+  if(points.status==='fulfilled')planPoints.value=(points.value || []).filter(p=>Number.isFinite(Number(p.longitude))&&Number.isFinite(Number(p.latitude)))
+  else planWarning.value='岗位规划点未能加载：'+points.reason.message
+ }catch(e){if(run===version)error.value=e.message}finally{if(run===version)loading.value=false}
+}
+const sleep=()=>new Promise(resolve=>{resolveWait=resolve;timer=setTimeout(()=>{resolveWait=null;resolve()},800)})
+async function start(){
+ if(!!form.dailyStart!==!!form.dailyEnd || (form.dailyStart && form.dailyStart===form.dailyEnd)){error.value='每日起止时间须同时填写且不能相同';return}
+ error.value='';task.value=null;selectedId.value='';busy.value=true
+ try{
+  const request={unitId:unitId.value,routeId:routeId.value,carCodes:[...selectedCars.value],...form}
+  let state=await props.api('/api/parking-analysis/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
+  task.value=state
+  while(!disposed && ['QUEUED','RUNNING'].includes(state.status)){
+   await sleep();if(disposed)break
+   state=await props.api('/api/parking-analysis/tasks/'+state.taskId);task.value=state
+  }
+  if(!disposed)selectedId.value=groups.value[0]?.id || ''
+ }catch(e){if(!disposed)error.value=e.message}finally{busy.value=false}
+}
+async function cancel(){if(!task.value?.taskId)return;try{task.value=await props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'})}catch(e){error.value=e.message}}
+function download(){ const blob=new Blob([JSON.stringify(result.value,null,2)],{type:'application/json'}), url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='停车点位分析-'+result.value.parameters.startDate+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000) }
+const n=v=>Number(v||0).toFixed(1)
+const time=v=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(v))
+onMounted(async()=>{try{companies.value=await props.api('/api/companies')}catch(e){error.value=e.message}})
+onBeforeUnmount(()=>{disposed=true;version++;clearTimeout(timer);resolveWait?.();if(busy.value && task.value?.taskId)props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'}).catch(()=>{})})
+</script>
+<style scoped>
+.parking-analysis button{padding:7px 12px;border-radius:6px;font-size:13px}.parking-buttons>button:first-child{background:#1565c0;border-color:#1565c0;color:white}.parking-analysis button.danger{background:#b91c1c;color:white}.parking-time-filter{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;color:#475569;font-size:13px}.parking-time-filter input{height:34px;border:1px solid #cbd5e1;border-radius:6px;padding:4px 8px}.parking-time-filter small{color:#64748b}.parking-analysis{display:grid;gap:16px}.parking-filter,.parking-progress,.parking-hotspots,.parking-detail,.parking-coverage,.parking-empty{padding:20px}.parking-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.parking-heading h2,.parking-heading h3{margin:0 0 6px}.parking-heading p{margin:0;color:#64748b;font-size:13px}.parking-buttons{display:flex;gap:8px;flex-wrap:wrap}.parking-fields{display:grid;grid-template-columns:1.4fr 1.4fr 1fr 1fr;gap:14px;margin-top:20px}.parking-fields label{display:grid;gap:7px;font-size:13px;color:#475569}.parking-fields input,.parking-fields select{width:100%;height:36px;border:1px solid #cbd5e1;border-radius:6px;padding:0 9px;background:white;box-sizing:border-box}.parking-parameters{grid-template-columns:repeat(4,minmax(90px,1fr)) 1.3fr 1.5fr}.parking-vehicles{background:#f7fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-top:16px}.parking-vehicles>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.parking-vehicles span,.parking-vehicles small{color:#64748b;font-size:12px}.parking-vehicles>label{display:inline-flex;align-items:center;gap:8px;margin:6px 20px 4px 0}.parking-vehicles input,.parking-list-head input{width:auto;height:auto}.parking-vehicles p{font-size:13px;color:#64748b}.parking-note{font-size:12px;color:#64748b;line-height:1.7;margin:12px 0 0}.parking-error{color:#b45309;background:#fff7ed;padding:10px;border-radius:6px;font-size:13px}.parking-progress>div{display:flex;justify-content:space-between}.parking-progress progress{width:100%;height:12px;margin-top:12px;accent-color:#2563eb}.parking-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.parking-summary article{padding:18px;background:#fff;border:1px solid #dce5ef;border-radius:9px;display:grid;gap:10px}.parking-summary span{font-size:13px;color:#64748b}.parking-summary strong{font-size:28px;color:#164e85}.parking-results{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(380px,1fr);gap:16px}.parking-hotspots{min-width:0}.parking-list-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.parking-list-head h3{margin:0 0 8px}.parking-list-head label{font-size:12px}.parking-table-scroll{overflow:auto;max-height:450px;margin-top:12px}.parking-analysis table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}.parking-analysis th{position:sticky;top:0;background:#f1f5f9;z-index:1}.parking-analysis th,.parking-analysis td{text-align:left;padding:11px 10px;border-bottom:1px solid #e2e8f0}.parking-hotspots tbody tr{cursor:pointer}.parking-hotspots tbody tr:hover,.parking-hotspots tr.selected{background:#eff6ff;color:#1d4ed8}.parking-coverage summary{cursor:pointer;font-weight:600}.parking-empty{padding:65px 24px;text-align:center;color:#64748b}.parking-empty h3{color:#334155}@media(max-width:1100px){.parking-fields,.parking-parameters{grid-template-columns:repeat(3,1fr)}.parking-results{grid-template-columns:1fr}}@media(max-width:700px){.parking-heading{align-items:start;flex-direction:column}.parking-fields,.parking-parameters,.parking-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>

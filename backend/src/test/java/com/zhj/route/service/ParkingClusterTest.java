@@ -1,0 +1,30 @@
+package com.zhj.route.service;
+import org.junit.jupiter.api.Test;
+import java.time.*;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+class ParkingClusterTest {
+    private ParkingCluster.Event event(String day,String car,double lng,int minutes) {
+        long start=LocalDate.parse(day).atTime(8,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+        return new ParkingCluster.Event(car,lng,36.8,start,start+minutes*60000L);
+    }
+    @Test void preservesDistinctDaysAcrossVehiclesAndDurationMedian() {
+        List<ParkingCluster.Event> events=Arrays.asList(event("2026-12-01","A",118,2),event("2026-12-01","B",118.00001,4),event("2026-12-02","A",118.00002,60));
+        Map<String,Object> group=ParkingCluster.cluster(events,50,false,2,2).get(0);
+        assertEquals(2,group.get("dayCount")); assertEquals(3,group.get("count")); assertEquals(4.0,(Double)group.get("medianMinutes"),.001);
+        assertTrue(ParkingCluster.cluster(events,50,false,3,1).isEmpty());
+    }
+    @Test void nearestAndLegacyDifferWhenPopularGroupIsFurtherAway() {
+        List<ParkingCluster.Event> events=new ArrayList<>();
+        events.add(event("2026-12-01","A",118,2));events.add(event("2026-12-02","A",118,2));events.add(event("2026-12-03","A",118,2));
+        events.add(event("2026-12-04","A",118.0008,2));events.add(event("2026-12-05","A",118.0005,2));
+        List<Map<String,Object>> legacy=ParkingCluster.cluster(events,50,true,1,1), nearest=ParkingCluster.cluster(events,50,false,1,1);
+        assertEquals(4,legacy.get(0).get("count")); assertEquals(3,nearest.get(0).get("count"));
+        Collections.reverse(events);
+        assertEquals(nearest,ParkingCluster.cluster(events,50,false,1,1));
+    }
+    @Test void mergesOverlappingJobWindowsBeforeClippingStops() {
+        List<long[]> rows=ParkingAnalysisService.intersections(10,100,Arrays.asList(new long[]{0,40},new long[]{30,60},new long[]{70,120}));
+        assertEquals(2,rows.size());assertArrayEquals(new long[]{10,60},rows.get(0));assertArrayEquals(new long[]{70,100},rows.get(1));
+    }
+}

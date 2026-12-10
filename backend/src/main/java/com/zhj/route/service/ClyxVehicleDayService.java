@@ -99,6 +99,37 @@ public class ClyxVehicleDayService {
         return result;
     }
 
+    /** 返回上游原始停车事件；时长统一保留为毫秒，坐标为 BD09。 */
+    public List<Map<String, Object>> stops(String unitId, String routeId, String carCode, String day, int minutes) {
+        LocalDate date = LocalDate.parse(day);
+        // 跨午夜的岗位流水可能在前一天开始，车辆当天仍在执行该岗位。
+        String carId = null;
+        for (Map<String, Object> vehicle : flowAnalysisService.vehicles(unitId, routeId, date.minusDays(1).toString(), day)) {
+            if (carCode.equals(String.valueOf(vehicle.get("carCode")))) {
+                Object id = vehicle.get("vehicleId");
+                if (id != null && !String.valueOf(id).isEmpty()) carId = String.valueOf(id);
+            }
+        }
+        if (carId == null) throw new IllegalArgumentException("该岗位没有对应执行车辆 ID");
+        long start = date.atStartOfDay(CHINA).toInstant().toEpochMilli();
+        JsonNode root = get("/gpsPosition/historyPosition.smvc?carId=" + enc(carId)
+                + "&startTime=" + start + "&endTime=" + (start + 86400000L - 1)
+                + "&stopTime=" + minutes + "&tenantId=" + enc(tenantId) + "&userId=" + enc(userId));
+        if (root.path("result").asInt(-1) != 0) throw new IllegalStateException("停车查询失败：" + root.path("msg").asText());
+        JsonNode rows = root.path("data").path("stopCar");
+        if (!rows.isArray()) throw new IllegalStateException("停车明细返回格式不正确");
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (JsonNode row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("longitude", row.path("gpsLongitude").asDouble(Double.NaN));
+            item.put("latitude", row.path("gpsLatitude").asDouble(Double.NaN));
+            item.put("startTime", row.path("startTime").asLong());
+            item.put("endTime", row.path("endTime").asLong());
+            result.add(item);
+        }
+        return result;
+    }
+
     private String verifiedCarId(String requestedUnitId, String routeId, String carCode, String day) {
         LocalDate.parse(day);
         for (Map<String, Object> vehicle : flowAnalysisService.vehicles(requestedUnitId, routeId, day, day)) {

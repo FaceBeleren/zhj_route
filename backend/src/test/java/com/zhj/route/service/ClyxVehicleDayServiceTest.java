@@ -67,4 +67,17 @@ class ClyxVehicleDayServiceTest {
                 () -> service.report("other", "534", "鲁CL0725", "2026-09-23"));
         assertEquals("该岗位当天没有对应车辆 ID，无法查询车辆运行数据", error.getMessage());
     }
+    @Test
+    void stopsPreservesEventTimesAndUsesConfigurableMinutes() {
+        Map<String,Object> car = new HashMap<>(); car.put("carCode","A"); car.put("vehicleId","car-id");
+        when(flow.vehicles("unit","534","2026-12-08","2026-12-09")).thenReturn(Collections.singletonList(car));
+        RestTemplate http = (RestTemplate) ReflectionTestUtils.getField(service,"http");
+        MockRestServiceServer server = MockRestServiceServer.createServer(http);
+        server.expect(requestTo("http://example.test/cloud/clyx/gpsPosition/historyPosition.smvc?carId=car-id&startTime=1796745600000&endTime=1796831999999&stopTime=2&tenantId=tenant&userId=user"))
+            .andRespond(withSuccess("{\"result\":0,\"data\":{\"stopCar\":[{\"gpsLongitude\":118.1,\"gpsLatitude\":36.8,\"startTime\":1796761271000,\"endTime\":1796761541000}]}}",MediaType.APPLICATION_JSON));
+        java.util.List<Map<String,Object>> rows=service.stops("unit","534","A","2026-12-09",2);
+        assertEquals(1,rows.size()); assertEquals(1796761271000L,rows.get(0).get("startTime"));
+        assertEquals(118.1,(Double)rows.get(0).get("longitude"),.000001); server.verify();
+    }
+
 }

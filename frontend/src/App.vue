@@ -45,6 +45,7 @@
       <button :class="{ active: currentView === 'flow-analysis' && !flowCompareMode }" @click="leaveFlowExecutionCompare('flow-analysis')">
         岗位全流程分析
       </button>
+      <button :class="{ active: currentView === 'parking-analysis' }" @click="leaveFlowExecutionCompare('parking-analysis')">停车点位分析</button>
       <button :class="{ active: currentView === 'workbench' }" @click="currentView = 'workbench'">
         路线详情
       </button>
@@ -97,7 +98,8 @@
 
 
 
-    <template v-if="currentView === 'flow-analysis'">
+    <ParkingAnalysis v-if="currentView === 'parking-analysis'" :api="api" />
+    <template v-else-if="currentView === 'flow-analysis'">
       <section class="flow-analysis-shell">
         <div v-if="flowCompareMode" class="panel" style="padding:16px"><button type="button" class="secondary" @click="leaveFlowExecutionCompare('position-assignment')">返回岗位分配</button><h2>岗位分配 / 执行对照</h2><p>规划来源：{{ flowComparisonTemplate?.unitName || flowComparisonTemplate?.unitId }} · {{ flowComparisonTemplate?.routeName || flowComparisonTemplate?.routeId }} · {{ flowComparisonTemplate?.label }} · {{ flowComparisonTemplate?.points.length || 0 }} 个收运点。选实际日期和车辆，按该车全天全部趟次的收运顺序对照。</p><p v-if="flowCompareMessage" class="flow-warning">{{ flowCompareMessage }}</p></div>
         <section class="panel flow-analysis-filter-panel">
@@ -2565,6 +2567,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import RouteMapPanel from './components/RouteMapPanel.vue'
+import ParkingAnalysis from './components/ParkingAnalysis.vue'
 import ManualRouteTest from './components/ManualRouteTest.vue'
 import { planningWindowCount, smallWindowDisabledReason } from './smallWindowPlanning.js'
 import SmallWindowProgress from './components/SmallWindowProgress.vue'
