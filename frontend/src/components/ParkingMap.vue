@@ -32,8 +32,12 @@ function y(v){ return 480-(v-bounds.value.c)/Math.max(.001,bounds.value.d-bounds
 const eventClock=value=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(value))
 const activeLabel=computed(()=>{const e=props.activeEvent;return e ? e.day+' · '+e.carCode+' · '+eventClock(e.originalStartTime || e.startTime)+'—'+eventClock(e.originalEndTime || e.endTime) : ''})
 function focusEvent(){const e=props.activeEvent;if(map&&e)map.centerAndZoom(new window.BMap.Point(e.longitude,e.latitude),18)}
-defineExpose({focusEvent})
-function focus(){const g=props.groups.find(g=>g.id===props.selected);if(map&&g)map.centerAndZoom(new window.BMap.Point(g.longitude,g.latitude),18)}
+defineExpose({focusEvent,focusHotspot})
+function focusHotspot(id){
+ const group=props.groups.find(g=>g.id===id)
+ if(map && group)map.centerAndZoom(new window.BMap.Point(group.longitude,group.latitude),18)
+}
+function focus(){focusHotspot(props.selected)}
 function fit(){ if(map && all.value.length) map.setViewport(all.value.map(p=>new window.BMap.Point(p.longitude,p.latitude)),{margins:[50,50,50,50]}) }
 async function draw(){
  const run=++generation

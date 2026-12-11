@@ -62,6 +62,58 @@ public class ParkingAnalysisService {
     public Map<String,Object> cancel(String id) {
         Task t=task(id); t.cancel.set(true); if(t.running()) { t.status="CANCELLED"; t.message="已停止分析"; } return t.view();
     }
+    public Map<String,Object> recalculate(String id, Map<String,Object> request) {
+        Task task=task(id);
+        Map<String,Object> baseline=task.result;
+        if(baseline==null || task.running()) throw new IllegalArgumentException("原分析尚未完成");
+        Set<String> dates=readSelection(request.get("dates"), 63);
+        for(String date:dates) LocalDate.parse(date);
+        Set<String> ids=readSelection(request.get("eventIds"), 50000);
+        long anchor=shiftAnchor(task.request);
+        List<ParkingCluster.Event> events=new ArrayList<>();
+        for(Object value:(List<?>)baseline.get("events")) {
+            ParkingCluster.Event e=(ParkingCluster.Event)value;
+            if(!ids.contains(e.eventId) && !dates.contains(viewDay(e,anchor))) {
+                events.add(new ParkingCluster.Event(e.carCode,e.longitude,e.latitude,e.startTime,e.endTime,e.originalStartTime,e.originalEndTime));
+            }
+        }
+        List<ParkingCluster.Event> supplemental=new ArrayList<>();
+        for(Object value:(List<?>)baseline.get("excludedEvents")) {
+            ParkingCluster.Event e=(ParkingCluster.Event)value;
+            if(!dates.contains(viewDay(e,anchor))) supplemental.add(e);
+        }
+        List<Map<String,Object>> groups=groupEvents(events,task.request);
+        Map<String,Object> result=new LinkedHashMap<>(baseline);
+        result.put("events",events);
+        result.put("groups",groups);
+        result.put("excludedEvents",supplemental);
+        result.put("eventCount",events.size());
+        result.put("hotspotCount",groups.size());
+        result.put("removedEventCount",((List<?>)baseline.get("events")).size()-events.size());
+        return result;
+    }
+    private static Set<String> readSelection(Object value, int max) {
+        if(!(value instanceof List) || ((List<?>)value).size()>max) throw new IllegalArgumentException("排除范围无效");
+        Set<String> result=new HashSet<>();
+        for(Object item:(List<?>)value) {
+            if(!(item instanceof String) || ((String)item).length()>36) throw new IllegalArgumentException("排除项无效");
+            result.add((String)item);
+        }
+        return result;
+    }
+    private static long shiftAnchor(Map<String,Object> request) {
+        String start=text(request.get("dailyStart")), end=text(request.get("dailyEnd"));
+        if(start.isEmpty() || end.isEmpty()) return 0;
+        LocalTime from=LocalTime.parse(start), to=LocalTime.parse(end);
+        return from.isAfter(to)?from.toSecondOfDay()/60*60000L:0;
+    }
+    private static String viewDay(ParkingCluster.Event event,long anchor) {
+        return Instant.ofEpochMilli(event.startTime-anchor).atZone(CHINA).toLocalDate().toString();
+    }
+    private static List<Map<String,Object>> groupEvents(List<ParkingCluster.Event> events,Map<String,Object> request) {
+        List<Map<String,Object>> all=ParkingCluster.cluster(events,number(request,"radius",50,5,1000),"legacy".equals(request.get("algorithm")),1,1);
+        return ParkingCluster.visibleGroups(all,(int)number(request,"minDays",1,1,62),(int)number(request,"minCount",1,1,100000));
+    }
     private Task task(String id) { Task t=tasks.get(id); if(t==null) throw new IllegalArgumentException("任务不存在或已过期，请重新分析"); return t; }
     private void run(Task t,String unit,String route,LocalDate start,LocalDate end,Set<String> cars) {
         try {
@@ -159,8 +211,7 @@ public class ParkingAnalysisService {
                 if(events.size()>50000) throw new IllegalArgumentException("停车事件超过50000条，请缩短查询范围");
             }
             check(t); t.message="正在聚合停车点";
-            List<Map<String,Object>> allGroups=ParkingCluster.cluster(events,number(t.request,"radius",50,5,1000),"legacy".equals(t.request.get("algorithm")),1,1);
-            List<Map<String,Object>> groups=ParkingCluster.visibleGroups(allGroups,(int)number(t.request,"minDays",1,1,62),(int)number(t.request,"minCount",1,1,100000));
+            List<Map<String,Object>> groups=groupEvents(events,t.request);
             check(t);
             long failed=coverage.stream().filter(r->"FAILED".equals(r.get("status"))).count();
             Map<String,Object> result=new LinkedHashMap<>();
