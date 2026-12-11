@@ -43,7 +43,7 @@
    <p v-if="viewMode==='date' && !Array.isArray(result.events)" class="parking-error">此旧结果仅包含已达热点门槛的记录，重新分析后可查看当天全部停车。</p>
    <p v-if="viewMode==='date' && overnight" class="parking-note">夜班按班次开始日归类，凌晨记录归前一天；查询范围首尾可能只覆盖部分班次。</p>
    <div class="parking-results">
-    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents.filter(e=>!e.excludedReason):[]" :excluded="visibleExcluded" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="openHotspot" />
+    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents.filter(e=>!e.excludedReason):[]" :excluded="visibleExcluded" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="selectMapHotspot" @clear-selection="clearMapSelection" />
     <section class="panel parking-hotspots">
      <div class="parking-list-head"><h3>{{viewMode==='hotspot'?'热点列表':'日期列表'}}</h3><label><input v-model="showRaw" type="checkbox" />{{viewMode==='hotspot'?'选中热点原始停车':'当天原始停车'}}</label><label><input v-model="showPlan" type="checkbox" />规划点</label></div>
      <p v-if="planWarning" class="parking-error">{{planWarning}}</p>
@@ -154,8 +154,11 @@ const mapGroups=computed(()=>{
  const ids=new Set(detailEvents.value.filter(e=>e.hotspotVisible).map(e=>e.hotspotId))
  return groups.value.filter(g=>ids.has(g.id))
 })
+const dateHotspotId=ref('')
 const mapSelectedId=computed(()=>{
- const id=viewMode.value==='date'&&selectedParkingEvent.value?.hotspotVisible?selectedParkingEvent.value.hotspotId:selectedId.value
+ const id=viewMode.value==='date'
+  ? (selectedParkingEvent.value?.hotspotVisible ? selectedParkingEvent.value.hotspotId : dateHotspotId.value)
+  : selectedId.value
  return mapGroups.value.some(g=>g.id===id)?id:''
 })
 function switchView(mode){
@@ -164,6 +167,20 @@ function switchView(mode){
  if(mode==='hotspot'&&!selected.value)selectedId.value=groups.value[0]?.id || ''
 }
 function openDate(day){selectedDate.value=day;viewMode.value='date'}
+function clearMapSelection(){
+ highlightedEvent.value=-1
+ if(viewMode.value==='date') dateHotspotId.value=''
+ else selectedId.value=''
+}
+function selectMapHotspot(id){
+ if(mapSelectedId.value===id){
+  clearMapSelection()
+  return
+ }
+ highlightedEvent.value=-1
+ if(viewMode.value==='date') dateHotspotId.value=id
+ else openHotspot(id)
+}
 function openHotspot(id){if(groups.value.some(g=>g.id===id)){selectedId.value=id;viewMode.value='hotspot'}}
 const terminal=computed(()=>task.value && !['QUEUED','RUNNING'].includes(task.value.status))
 const filteredCompanies=computed(()=>companies.value.filter(c=>c.depName?.includes(companyKeyword.value)||String(c.id)===unitId.value))
@@ -209,6 +226,7 @@ async function start(){
 }
 async function cancel(){if(!task.value?.taskId)return;try{task.value=await props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'})}catch(e){error.value=e.message}}
 function download(){ const blob=new Blob([JSON.stringify(result.value,null,2)],{type:'application/json'}), url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='停车点位分析-'+result.value.parameters.startDate+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000) }
+watch(selectedDate,()=>{dateHotspotId.value=''})
 watch([viewMode,selectedId,selectedDate,showExcluded],()=>{
  highlightedEvent.value=-1
  if(viewMode.value==='date' && !selectedDay.value) switchView('date')

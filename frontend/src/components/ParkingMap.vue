@@ -1,6 +1,6 @@
 <template>
   <section class="parking-map">
-    <div class="parking-map-head"><strong>停车热点地图</strong><span>{{ status }}</span><button v-if="activeEvent" class="secondary" @click="focusEvent">定位本次停车</button><button class="secondary" :disabled="!selected" @click="focus">定位选中热点</button><button class="secondary" @click="fit">显示全部</button></div>
+    <div class="parking-map-head"><strong>停车热点地图</strong><span>{{ status }}</span><button v-if="activeEvent" class="secondary" @click="focusEvent">定位本次停车</button><button class="secondary" :disabled="!selected" @click="focus">定位选中热点</button><button v-if="selected || activeEvent" class="secondary" @click="emit('clear-selection')">取消选中</button><button class="secondary" @click="fit">显示全部</button></div>
     <div v-show="ready" ref="el" class="parking-map-canvas"></div>
     <div v-if="!ready" class="parking-map-fallback">
       <svg v-if="all.length" viewBox="0 0 900 520" aria-label="停车热点坐标预览">
@@ -21,7 +21,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 const props=defineProps({ activeEvent:{type:Object,default:null}, excluded:{type:Array,default:()=>[]}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
-const emit=defineEmits(['select'])
+const emit=defineEmits(['select','clear-selection'])
 const el=ref(null), ready=ref(false), status=ref('正在准备地图')
 const BAIDU_MAP_AK=import.meta.env.VITE_BAIDU_MAP_AK || '', BAIDU_SCRIPT_TIMEOUT_MS=8000
 let baiduMapLoader=null, map=null, disposed=false, generation=0
@@ -69,8 +69,7 @@ async function draw(){
   status.value=props.activeEvent?'紫色标记为选中停车；橙色为聚合中心':'点击热点查看停车明细';
  }catch(e){ if(!disposed){ready.value=false;status.value='底图加载失败，显示坐标预览'} }
 }
-watch(()=>[props.groups,props.plan],async()=>{await draw();fit()})
-watch(()=>[props.raw,props.selected,props.radius,props.activeEvent,props.excluded],draw)
+watch(()=>[props.groups,props.plan,props.raw,props.selected,props.radius,props.activeEvent,props.excluded],draw)
 onMounted(async()=>{await draw();fit()});onBeforeUnmount(()=>{disposed=true;generation++;map?.clearOverlays()})
 function loadBaiduMap() {
   if (window.BMap) return Promise.resolve(window.BMap)
