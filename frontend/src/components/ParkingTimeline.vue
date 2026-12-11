@@ -12,7 +12,7 @@
      <div class="timeline-track">
       <i v-for="tick in layout.ticks" :key="tick.value" class="timeline-grid" :style="{left:position(tick.value)+'%'}"></i>
       <button v-for="bar in row.bars" :key="bar.key" type="button" class="timeline-bar" :class="{selected:bar.segments.some(s=>s.index===selectedIndex)}" :style="barStyle(bar)" :aria-label="description(bar)" @mouseenter="showTooltip($event,bar)" @mousemove="showTooltip($event,bar)" @mouseleave="tooltip=null" @focus="showTooltip($event,bar)" @blur="tooltip=null" @click="$emit('select-event',bar.index)">
-       <span v-for="segment in bar.segments" :key="segment.index" class="timeline-effective" :style="{left:100*(segment.start-bar.start)/(bar.end-bar.start)+'%',width:100*(segment.end-segment.start)/(bar.end-bar.start)+'%',background:color(bar.carCode)}" @click.stop="$emit('select-event',segment.index)"></span>
+       <span v-for="segment in (bar.excludedReason?[]:bar.segments)" :key="segment.index" class="timeline-effective" :style="{left:100*(segment.start-bar.start)/(bar.end-bar.start)+'%',width:100*(segment.end-segment.start)/(bar.end-bar.start)+'%',background:color(bar.carCode)}" @click.stop="$emit('select-event',segment.index)"></span>
       </button>
      </div>
     </div>
@@ -20,7 +20,7 @@
   </div>
   <p v-else class="timeline-note">没有可展示的有效停车时间。</p>
   <small>时间均为北京时间；{{rowMode==='hotspot'?'未达门槛记录仍保留在当天视角。':'日期不出现表示该热点没有计入的停车事件。'}}短横条至少显示3像素，准确时长见悬浮说明。</small>
-  <Teleport to="body"><div v-if="tooltip" class="parking-time-tooltip" role="tooltip" :style="{left:tooltip.x+'px',top:tooltip.y+'px'}"><strong>{{tooltip.bar.day}} · {{tooltip.bar.carCode}}</strong><div>{{tooltip.bar.hasOriginal?'原始停车':'记录时间'}}：{{stamp(tooltip.bar.originalStart)}} — {{stamp(tooltip.bar.originalEnd)}}</div><div>原始时长：{{((tooltip.bar.originalEnd-tooltip.bar.originalStart)/60000).toFixed(1)}}分钟</div><div>本次计入：{{tooltip.bar.segments.reduce((sum,s)=>sum+s.end-s.start,0).toFixed(1)}}分钟</div><div v-if="clipped(tooltip.bar)">部分时间被岗位时段或每日时间截取</div></div></Teleport>
+  <Teleport to="body"><div v-if="tooltip" class="parking-time-tooltip" role="tooltip" :style="{left:tooltip.x+'px',top:tooltip.y+'px'}"><strong>{{tooltip.bar.day}} · {{tooltip.bar.carCode}}</strong><div>{{tooltip.bar.hasOriginal?'原始停车':'记录时间'}}：{{stamp(tooltip.bar.originalStart)}} — {{stamp(tooltip.bar.originalEnd)}}</div><div>原始时长：{{((tooltip.bar.originalEnd-tooltip.bar.originalStart)/60000).toFixed(1)}}分钟</div><div v-if="tooltip.bar.excludedReason">未计入 · {{tooltip.bar.excludedReason}}</div><div v-else>本次计入：{{tooltip.bar.segments.reduce((sum,s)=>sum+s.end-s.start,0).toFixed(1)}}分钟</div><div v-if="!tooltip.bar.excludedReason && clipped(tooltip.bar)">部分时间被岗位时段或每日时间截取</div></div></Teleport>
  </section>
 </template>
 <script setup>
@@ -34,7 +34,7 @@ const cars=computed(()=>[...new Set(props.events.map(e=>e.carCode))].sort())
 const palette=['#2563eb','#0f766e','#9333ea','#c2410c','#be185d','#0369a1']
 function color(car){const i=Math.max(0,cars.value.indexOf(car));return i<palette.length?palette[i]:'hsl('+((i*137.5)%360)+',65%,40%)'}
 function position(value){return 100*(value-layout.value.axisStart)/(layout.value.axisEnd-layout.value.axisStart)}
-function barStyle(bar){return {left:position(bar.start)+'%',width:position(bar.end)-position(bar.start)+'%',top:bar.lane*25+10+'px',background:color(bar.carCode)+'33',borderColor:color(bar.carCode)}}
+function barStyle(bar){return {left:position(bar.start)+'%',width:position(bar.end)-position(bar.start)+'%',top:bar.lane*25+10+'px',background:bar.excludedReason?'#f1f5f9':color(bar.carCode)+'33',borderColor:bar.excludedReason?'#94a3b8':color(bar.carCode)}}
 const formatter=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
 const stamp=value=>formatter.format(new Date(value))
 function description(bar){return bar.day+' '+bar.carCode+' '+stamp(bar.originalStart)+'至'+stamp(bar.originalEnd)+'，点击查看明细'}

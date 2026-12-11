@@ -29,3 +29,12 @@ test('old results recover visible hotspot membership without claiming unqualifie
  const events=parkingViewEvents({groups:[{id:'P2',events:[e]}]})
  assert.equal(events[0].hotspotId,'P2');assert.equal(events[0].hotspotVisible,true)
 })
+
+test('excluded stops have their own timeline row without a hotspot link',()=>{
+ const a=event('a','2026-12-01T08:00','2026-12-01T08:02',{excludedReason:'停车时长不足'})
+ const b=event('b','2026-12-01T08:10','2026-12-01T08:20',{hotspotId:'U1'})
+ const chart=buildParkingTimeline([a,b],{},false,{rowMode:'hotspot',selectedDate:'2026-12-01'})
+ assert.deepEqual(chart.rows.map(row=>row.label),['未计入停车','未达热点门槛'])
+ assert.equal(chart.rows[0].hotspotId,'')
+ assert.equal(chart.rows[0].bars[0].excludedReason,'停车时长不足')
+})

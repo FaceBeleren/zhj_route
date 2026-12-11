@@ -6,6 +6,7 @@
       <svg v-if="all.length" viewBox="0 0 900 520" aria-label="停车热点坐标预览">
         <circle v-for="(p,i) in plan" :key="'plan'+i" :cx="x(p.longitude)" :cy="y(p.latitude)" r="4" fill="#16a34a" />
         <circle v-for="(e,i) in raw" :key="'raw'+i" :cx="x(e.longitude)" :cy="y(e.latitude)" r="2.5" fill="#94a3b8" />
+        <circle v-for="e in excluded" :key="e.eventId" :cx="x(e.longitude)" :cy="y(e.latitude)" r="4" fill="none" stroke="#94a3b8" />
         <g v-for="g in groups" :key="g.id" class="parking-map-point" @click="$emit('select',g.id)">
           <circle :cx="x(g.longitude)" :cy="y(g.latitude)" :r="selected===g.id?12:8" :fill="selected===g.id?'#ea580c':'#2563eb'" stroke="white" stroke-width="2" />
           <text :x="x(g.longitude)+12" :y="y(g.latitude)-8" font-size="13">{{ g.id }} · {{ g.dayCount }}天</text>
@@ -14,17 +15,17 @@
       </svg><p v-else>开始分析后，停车热点将在这里显示</p>
     </div>
     <div v-if="activeEvent" class="parking-map-event" role="status">本次停车：{{activeLabel}} · {{Number(activeEvent.longitude).toFixed(6)}}, {{Number(activeEvent.latitude).toFixed(6)}}</div>
-    <small>紫色：选中单次停车　蓝色：热点中心　橙色：选中热点　灰色：原始停车　绿色：岗位规划点。坐标 BD09。</small>
+    <small>紫色：选中单次停车　蓝色：热点中心　橙色：选中热点　灰色：原始停车　绿色：岗位规划点。<span v-if="excluded.length"> 浅灰空心：未计入停车。</span>坐标 BD09。</small>
   </section>
 </template>
 <script setup>
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-const props=defineProps({ activeEvent:{type:Object,default:null}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
+const props=defineProps({ activeEvent:{type:Object,default:null}, excluded:{type:Array,default:()=>[]}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
 const emit=defineEmits(['select'])
 const el=ref(null), ready=ref(false), status=ref('正在准备地图')
 const BAIDU_MAP_AK=import.meta.env.VITE_BAIDU_MAP_AK || '', BAIDU_SCRIPT_TIMEOUT_MS=8000
 let baiduMapLoader=null, map=null, disposed=false, generation=0
-const all=computed(()=>[...props.groups,...props.plan,...props.raw,...(props.activeEvent?[props.activeEvent]:[])].filter(p=>Number.isFinite(Number(p.longitude))&&Number.isFinite(Number(p.latitude))))
+const all=computed(()=>[...props.groups,...props.plan,...props.raw,...props.excluded,...(props.activeEvent?[props.activeEvent]:[])].filter(p=>Number.isFinite(Number(p.longitude))&&Number.isFinite(Number(p.latitude))))
 const bounds=computed(()=>{const ps=all.value; return {a:Math.min(...ps.map(p=>+p.longitude)),b:Math.max(...ps.map(p=>+p.longitude)),c:Math.min(...ps.map(p=>+p.latitude)),d:Math.max(...ps.map(p=>+p.latitude))}})
 function x(v){ return 35+(v-bounds.value.a)/Math.max(.001,bounds.value.b-bounds.value.a)*830 }
 function y(v){ return 480-(v-bounds.value.c)/Math.max(.001,bounds.value.d-bounds.value.c)*440 }
@@ -43,6 +44,11 @@ async function draw(){
   map.clearOverlays()
   for(const p of props.plan){const m=new B.Circle(new B.Point(p.longitude,p.latitude),12,{strokeColor:'#16a34a',fillColor:'#16a34a',fillOpacity:.7,strokeWeight:1});map.addOverlay(m)}
   for(const p of props.raw){const m=new B.Circle(new B.Point(p.longitude,p.latitude),5,{strokeColor:'#64748b',fillColor:'#94a3b8',fillOpacity:0.7,strokeOpacity:1,strokeWeight:1});map.addOverlay(m)}
+  for(const e of props.excluded) {
+   const iconSvg='<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#94a3b8" stroke-width="2"/></svg>'
+   const icon=new B.Icon('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(iconSvg),new B.Size(14,14))
+   map.addOverlay(new B.Marker(new B.Point(e.longitude,e.latitude),{icon,enableClicking:false}))
+  }
   for(const g of props.groups){
    const pos=new B.Point(g.longitude,g.latitude), active=props.selected===g.id, color=active?'#ea580c':'#2563eb'
    if(active)map.addOverlay(new B.Circle(pos,props.radius,{strokeColor:color,fillColor:color,fillOpacity:.08,strokeWeight:1}))
@@ -64,7 +70,7 @@ async function draw(){
  }catch(e){ if(!disposed){ready.value=false;status.value='底图加载失败，显示坐标预览'} }
 }
 watch(()=>[props.groups,props.plan],async()=>{await draw();fit()})
-watch(()=>[props.raw,props.selected,props.radius,props.activeEvent],draw)
+watch(()=>[props.raw,props.selected,props.radius,props.activeEvent,props.excluded],draw)
 onMounted(async()=>{await draw();fit()});onBeforeUnmount(()=>{disposed=true;generation++;map?.clearOverlays()})
 function loadBaiduMap() {
   if (window.BMap) return Promise.resolve(window.BMap)

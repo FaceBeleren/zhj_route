@@ -20,7 +20,7 @@ export function buildParkingTimeline(events, parameters = {}, fullRange = false,
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) continue
     const day = parkingDay(a - anchor * MINUTE)
     const midnight = Date.parse((rowMode === 'hotspot' ? options.selectedDate || day : day) + 'T00:00:00+08:00')
-    const rowKey = rowMode === 'hotspot' ? (event.hotspotVisible && event.hotspotId ? event.hotspotId : '_unqualified') : day
+    const rowKey = rowMode === 'hotspot' ? (event.excludedReason ? '_excluded' : event.hotspotVisible && event.hotspotId ? event.hotspotId : '_unqualified') : day
     const hasOriginal = Number(event.originalStartTime) > 0 && Number(event.originalEndTime) > Number(event.originalStartTime)
     const originalStart = hasOriginal ? Number(event.originalStartTime) : a
     const originalEnd = hasOriginal ? Number(event.originalEndTime) : b
@@ -29,6 +29,7 @@ export function buildParkingTimeline(events, parameters = {}, fullRange = false,
     let bar = row.get(key)
     if (!bar) {
       bar = { key, day, carCode: event.carCode, start: (originalStart - midnight) / MINUTE, end: (originalEnd - midnight) / MINUTE, originalStart, originalEnd, hasOriginal, segments: [], index }
+      bar.excludedReason = event.excludedReason
       row.set(key, bar)
     }
     bar.segments.push({ start: (a - midnight) / MINUTE, end: (b - midnight) / MINUTE, index })
@@ -45,7 +46,7 @@ export function buildParkingTimeline(events, parameters = {}, fullRange = false,
       bar.lane = lane
     }
     const height = Math.max(40, lanes.length * 25 + 14)
-    const row = { day: rowMode === 'hotspot' ? options.selectedDate : key, key, label: rowMode === 'hotspot' ? (key === '_unqualified' ? '未达热点门槛' : key) : key, hotspotId: rowMode === 'hotspot' && key !== '_unqualified' ? key : '', bars, y: offset, height }
+    const row = { day: rowMode === 'hotspot' ? options.selectedDate : key, key, label: rowMode === 'hotspot' ? (key === '_excluded' ? '未计入停车' : key === '_unqualified' ? '未达热点门槛' : key) : key, hotspotId: rowMode === 'hotspot' && !key.startsWith('_') ? key : '', bars, y: offset, height }
     offset += height
     return row
   })

@@ -9,6 +9,7 @@ public final class ParkingCluster {
     public static class Event {
         public String carCode, day, eventId, hotspotId;
         public boolean hotspotVisible;
+        public String excludedReason;
         public double longitude, latitude;
         public long startTime, endTime;
         public long originalStartTime, originalEndTime;

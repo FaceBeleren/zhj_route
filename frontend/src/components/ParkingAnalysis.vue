@@ -43,7 +43,7 @@
    <p v-if="viewMode==='date' && !Array.isArray(result.events)" class="parking-error">此旧结果仅包含已达热点门槛的记录，重新分析后可查看当天全部停车。</p>
    <p v-if="viewMode==='date' && overnight" class="parking-note">夜班按班次开始日归类，凌晨记录归前一天；查询范围首尾可能只覆盖部分班次。</p>
    <div class="parking-results">
-    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents:[]" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="openHotspot" />
+    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents.filter(e=>!e.excludedReason):[]" :excluded="visibleExcluded" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="openHotspot" />
     <section class="panel parking-hotspots">
      <div class="parking-list-head"><h3>{{viewMode==='hotspot'?'热点列表':'日期列表'}}</h3><label><input v-model="showRaw" type="checkbox" />{{viewMode==='hotspot'?'选中热点原始停车':'当天原始停车'}}</label><label><input v-model="showPlan" type="checkbox" />规划点</label></div>
      <p v-if="planWarning" class="parking-error">{{planWarning}}</p>
@@ -54,6 +54,8 @@
       </tbody></table></div>
      </template>
      <template v-else>
+      <label><input v-model="showExcluded" type="checkbox" :disabled="!Array.isArray(result.excludedEvents)" /> 显示未计入停车</label>
+      <p v-if="showExcluded" class="parking-note">当天补充 {{visibleExcluded.length}} 条。补查使用 1 分钟门槛，覆盖本次已查询的车辆日。{{result.supplementalFailures?'有 '+result.supplementalFailures+' 个车辆日补查失败。':''}}{{result.supplementalTruncated?'补充记录达到展示上限。':''}}</p>
       <p class="parking-note">{{overnight?'班次开始日':'自然日'}} · 包含未达热点门槛的停车，切换视角不会重新查询或改变统计。</p>
       <div class="parking-table-scroll"><table><thead><tr><th>{{overnight?'班次日期':'日期'}}</th><th>停车次数</th><th>达标热点</th><th>累计时长</th></tr></thead><tbody>
        <tr v-for="d in dateRows" :key="d.day" :class="{selected:selectedDate===d.day}" tabindex="0" @click="selectedDate=d.day" @keydown.enter="selectedDate=d.day"><td>{{d.day}}</td><td>{{d.count}}</td><td>{{d.hotspotCount}}</td><td>{{n(d.totalMinutes)}}分</td></tr>
@@ -73,7 +75,7 @@
     <p v-else class="parking-note">当天没有计入本次分析的停车记录。可能未执行该岗位、记录未查询成功，或停车未满足时段与时长条件。</p>
     <div ref="detailTable" class="parking-table-scroll"><table><thead><tr><th>日期</th><th v-if="viewMode==='date'">位置</th><th>车辆</th><th>开始时间</th><th>结束时间</th><th>停车时长</th><th>经度</th><th>纬度</th></tr></thead><tbody>
      <tr v-for="(e,i) in detailEvents" :key="e.eventId || i" :data-event-index="i" :class="{'parking-event-selected':highlightedEvent===i}" role="button" tabindex="0" :aria-label="'在地图高亮 '+e.day+' '+e.carCode+' '+time(e.startTime)+' 的停车位置'" :aria-pressed="highlightedEvent===i" @click="selectTimelineEvent(i)" @keydown.enter="selectTimelineEvent(i)" @keydown.space.prevent="selectTimelineEvent(i)">
-      <td>{{e.day}}</td><td v-if="viewMode==='date'"><button v-if="e.hotspotVisible" class="parking-hotspot-link" @click.stop="openHotspot(e.hotspotId)" @keydown.enter.stop @keydown.space.stop>{{e.hotspotId}} ↗</button><span v-else>未达门槛{{e.hotspotId?' · '+e.hotspotId:''}}</span></td><td>{{e.carCode}}</td><td>{{time(e.startTime)}}</td><td>{{time(e.endTime)}}</td><td>{{n(e.minutes)}}分钟</td><td>{{e.longitude.toFixed(6)}}</td><td>{{e.latitude.toFixed(6)}}</td>
+      <td>{{e.day}}</td><td v-if="viewMode==='date'"><button v-if="e.hotspotVisible" class="parking-hotspot-link" @click.stop="openHotspot(e.hotspotId)" @keydown.enter.stop @keydown.space.stop>{{e.hotspotId}} ↗</button><span v-else-if="e.excludedReason">未计入 · {{e.excludedReason}}</span><span v-else>未达门槛{{e.hotspotId?' · '+e.hotspotId:''}}</span></td><td>{{e.carCode}}</td><td>{{time(e.startTime)}}</td><td>{{time(e.endTime)}}</td><td>{{n(e.minutes)}}分钟</td><td>{{e.longitude.toFixed(6)}}</td><td>{{e.latitude.toFixed(6)}}</td>
      </tr>
     </tbody></table></div>
    </section>
@@ -88,7 +90,7 @@ import ParameterHelp from './ParameterHelp.vue'
 import ParkingTimeline from './ParkingTimeline.vue'
 import { parkingViewEvents, parkingDateRows, parkingViewDay } from '../parkingViews.js'
 import { clockMinutes } from '../parkingTimeline.js'
-const viewMode=ref('hotspot'),selectedDate=ref('')
+const viewMode=ref('hotspot'),selectedDate=ref(''),showExcluded=ref(false)
 const highlightedEvent=ref(-1),detailTable=ref(null),parkingMap=ref(null)
 function selectTimelineEvent(index){
  highlightedEvent.value=index
@@ -128,9 +130,22 @@ function jobChanged(){
 }
 const result=computed(()=>task.value?.result), groups=computed(()=>result.value?.groups || []), selected=computed(()=>groups.value.find(g=>g.id===selectedId.value))
 const allViewEvents=computed(()=>parkingViewEvents(result.value))
-const dateRows=computed(()=>parkingDateRows(allViewEvents.value,result.value?.parameters || {}))
+const dateRows=computed(()=>{
+ const rows=parkingDateRows(allViewEvents.value,result.value?.parameters || {})
+ if(!showExcluded.value)return rows
+ const existing=new Set(rows.map(row=>row.day))
+ for(const day of excludedByDate.value.keys()) {
+  if(!existing.has(day))rows.push({day,events:[],count:0,hotspotCount:0,hiddenCount:0,totalMinutes:0,cars:[]})
+ }
+ return rows.sort((a,b)=>a.day.localeCompare(b.day))
+})
 const selectedDay=computed(()=>dateRows.value.find(d=>d.day===selectedDate.value))
-const detailEvents=computed(()=>viewMode.value==='date'?(selectedDay.value?.events || []):(selected.value?.events || []))
+const excludedByDate=computed(()=>new Map(parkingDateRows(result.value?.excludedEvents || [],result.value?.parameters || {}).map(row=>[row.day,row.events])))
+const visibleExcluded=computed(()=>viewMode.value==='date' && showExcluded.value ? excludedByDate.value.get(selectedDate.value) || [] : [])
+const detailEvents=computed(()=>{
+ if(viewMode.value==='hotspot')return selected.value?.events || []
+ return [...(selectedDay.value?.events || []),...visibleExcluded.value].sort((a,b)=>a.startTime-b.startTime)
+})
 const selectedParkingEvent=computed(()=>detailEvents.value[highlightedEvent.value] || null)
 const overnight=computed(()=>{const p=result.value?.parameters || {},a=clockMinutes(p.dailyStart),b=clockMinutes(p.dailyEnd);return a!=null&&b!=null&&a>b})
 const hotspotViewDays=computed(()=>[...new Set((selected.value?.events || []).map(e=>parkingViewDay(e,result.value?.parameters || {})))].sort())
@@ -180,7 +195,7 @@ async function loadVehicles(){
 const sleep=()=>new Promise(resolve=>{resolveWait=resolve;timer=setTimeout(()=>{resolveWait=null;resolve()},800)})
 async function start(){
  if(!!form.dailyStart!==!!form.dailyEnd || (form.dailyStart && form.dailyStart===form.dailyEnd)){error.value='每日起止时间须同时填写且不能相同';return}
- error.value='';task.value=null;selectedId.value='';selectedDate.value='';busy.value=true
+ error.value='';task.value=null;selectedId.value='';selectedDate.value='';showExcluded.value=false;busy.value=true
  try{
   const request={unitId:unitId.value,routeId:routeId.value,carCodes:[...selectedCars.value],...form}
   let state=await props.api('/api/parking-analysis/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
@@ -194,7 +209,10 @@ async function start(){
 }
 async function cancel(){if(!task.value?.taskId)return;try{task.value=await props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'})}catch(e){error.value=e.message}}
 function download(){ const blob=new Blob([JSON.stringify(result.value,null,2)],{type:'application/json'}), url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='停车点位分析-'+result.value.parameters.startDate+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000) }
-watch([viewMode,selectedId,selectedDate],()=>{highlightedEvent.value=-1})
+watch([viewMode,selectedId,selectedDate,showExcluded],()=>{
+ highlightedEvent.value=-1
+ if(viewMode.value==='date' && !selectedDay.value) switchView('date')
+})
 const n=v=>Number(v||0).toFixed(1)
 const time=v=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(v))
 onMounted(async()=>{try{companies.value=await props.api('/api/companies')}catch(e){error.value=e.message}})
