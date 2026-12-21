@@ -121,6 +121,41 @@ export function conclusion(model) {
   return {points,locations,records,counts,review:model.review}
 }
 
+// 快捷操作只写整组决定。单次例外（包括人工补入）仍优先，恢复标黑时找回原决定。
+export function adjustLocations(edits,groups,action,parent='') {
+  let changed=0, protectedCount=0
+  for(const g of groups){
+    const exceptions=g.events.filter(e=>edits.singles[e.eventId]).length
+    protectedCount+=exceptions
+    if(exceptions===g.events.length)continue
+    const old=edits.groups[g.key]
+    if(action==='restore'){
+      if(old?.state!=='skip')continue
+      if(old.previous)edits.groups[g.key]=old.previous
+      else delete edits.groups[g.key]
+    }else if(action==='skip'){
+      if(old?.state==='skip')continue
+      edits.groups[g.key]={state:'skip',parent:'',previous:old || null}
+    }else if(action==='manual' && parent){
+      if(old?.state==='manual' && old.parent===parent)continue
+      edits.groups[g.key]={state:'manual',parent}
+    }else continue
+    changed++
+  }
+  return {changed,protectedCount}
+}
+
+// 合并后中心会移动。保留目标位置的岗位，防止重新计算距离时意外换岗。
+export function mergeLocations(model,edits,groups,dest){
+  const target=groups.find(g=>g.id===dest)
+  if(!target || groups.length<2 || groups.some(g=>g.events.some(e=>e.supplement)))return false
+  if(!edits.groups[target.key] && target.recommendation.parent){
+    edits.groups[target.key]={state:'manual',parent:target.recommendation.parent}
+  }
+  moveEvents(model,edits,groups.flatMap(g=>g.events.map(e=>e.eventId)),dest)
+  return true
+}
+
 // 移动只影响方案内的空间分组。扁平化到原始成员集合，避免多次移动形成链或环。
 export function moveEvents(model, edits, ids, dest) {
   const selected=new Set(ids)

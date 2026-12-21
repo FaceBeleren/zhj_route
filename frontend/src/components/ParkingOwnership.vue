@@ -47,7 +47,7 @@
   </template>
   <p v-else>可从本机打开已有草稿或结论。新分析完成后可另选跨公司岗位，独立于来源流水。</p>
   <p v-if="result">草稿和结论仅存于当前浏览器。可随时生成结论，待确认、未归属和非收运记录单列，不回写岗位。</p>
-  <p v-if="message" class="warn" role="status">{{message}}</p>
+  <p v-if="message || (active && model)" style="min-height:20px" class="warn" role="status">{{message}}</p>
   <details v-if="target && (target.edits.points.length || model.review.length)">
    <summary>新增分析点与待复核调整</summary>
    <div v-for="p in target.edits.points" :key="p.key" class="line">{{p.name}} · {{p.longitude.toFixed(6)}}, {{p.latitude.toFixed(6)}} <button @click="rename(p)">修改名称</button></div>
@@ -68,11 +68,50 @@
     <label><input type="checkbox" v-model="showParents" />岗位点</label>
     <label v-for="(s,id) in states" :key="id" :style="{color:s[1]}"><input type="checkbox" v-model="visible" :value="id" />{{s[0]}} {{model.locations.filter(g=>g.state===id).length}}</label>
     <label><input type="checkbox" v-model="low" />显示 U 低频点</label>
-    <button @click="clearFilters">显示全部</button>
+    <button @click="pendingOnly">仅看待处理</button>
+    <button @click="clearFilters">显示全部状态</button>
    </div>
+   <div class="tools">
+    <div class="line">
+     <div class="modes" role="group" aria-label="地图操作">
+      <button v-for="(title,id) in tools" :key="id" :aria-pressed="tool===id" :disabled="blocked" @click="setTool(id)">{{title}}</button>
+     </div>
+     <button v-if="tool==='batch'" :class="{primary:boxing}" :aria-pressed="boxing" @click="boxing=!boxing">{{boxing?'取消框选':'矩形框选'}}</button>
+     <select v-if="['batch','assign'].includes(tool)" v-model="goal" aria-label="目标岗位点">
+      <option value="">点绿色方块或选择岗位点</option>
+      <option v-for="p in model.parents" :key="p.key" :value="p.key">{{p.name}} · {{p.key}}</option>
+     </select>
+     <span class="grow"></span>
+     <button :disabled="blocked || !target.undo.length" title="Ctrl + Z" @click="undo">撤销上一步</button>
+     <button v-if="tool!=='browse'" @click="exitTool">完成</button>
+    </div>
+    <div v-if="tool==='batch'" class="line batch">
+     <strong>已选 {{picked.length}} 处 · {{picked.reduce((n,g)=>n+g.count,0)}} 次停车</strong>
+     <button class="primary" :disabled="blocked || !goal || !picked.length" @click="adjust(picked,'manual')">确认归属</button>
+     <button :disabled="blocked || !picked.length" @click="adjust(picked,'skip')">标记非收运</button>
+     <button :disabled="blocked || !canRestore" @click="adjust(picked,'restore')">恢复标黑前归属</button>
+     <button :disabled="blocked || picked.length<2" @click="startMerge">合并停车位置</button>
+     <button @click="checked=[]">清空选择</button>
+    </div>
+    <p v-if="tool!=='browse'" role="status">{{notice || '整组操作保留单次调整，Esc 退出，Ctrl + Z 撤销。'}}</p>
+   </div>
+   <dialog ref="mergeDialog">
+    <form @submit.prevent="mergeSelected">
+     <h3>合并 {{picked.length}} 个停车位置</h3>
+     <label>保留位置
+      <select v-model="keep" required aria-label="保留位置">
+       <option value="">选择保留的位置</option>
+       <option v-for="g in picked" :key="g.id" :value="g.id">{{g.id}} · {{model.byKey.get(g.parent)?.name || states[g.state][0]}} · {{g.count}} 次</option>
+      </select>
+     </label>
+     <p>所有记录合成一个位置，按合并后的停车坐标重算中心。整组归属以保留位置为准，已有单次调整保留。若只想共用一个岗位点，请取消后使用“确认归属”。</p>
+     <p class="warn" v-if="picked.some(g=>g.events[0].supplement)">补入记录请单独调整，不参与位置合并。</p>
+     <div class="line"><button type="button" @click="mergeDialog.close()">取消</button><button class="primary" :disabled="blocked || !keep || picked.some(g=>g.events[0].supplement)">确认合并</button></div>
+    </form>
+   </dialog>
    <div class="layout">
-    <ParkingMap ref="map" ownership :groups="shown" :selected="location" :plan="showParents?mappable:[]" :parent-key="parent"
-     :raw="current?.events || []" :radius="result.parameters.radius" :links="links" @select="selectGroup" @parent="selectParent" @clear-selection="resetSelection" />
+    <ParkingMap ref="map" ownership :groups="shown" :selected="location" :plan="showParents?mappable:[]" :parent-key="goal || parent" :hint="hint" :boxing="boxing" :checked="checked" @box="addBox" :extent="model.locations.concat(mappable)"
+     :raw="current?.events || []" :radius="result.parameters.radius" :links="links" @select="selectGroup" @parent="selectParent" @clear-selection="resetSelection();goal=''" />
     <div class="side">
      <div class="line">
       <button :class="{primary:tab==='parents'}" @click="tab='parents';parent=''">岗位点 {{model.parents.length}}</button>
@@ -86,10 +125,10 @@
       </button>
      </div>
      <template v-else>
-      <div v-if="checked.length" class="line"><button @click="editGroups(checked)">批量归属 / 新建点（{{checked.length}}）</button><button @click="checked=[]">清空</button></div>
+      <div v-if="checked.length && tool==='browse'" class="line"><button @click="editGroups(checked)">批量归属 / 新建点（{{checked.length}}）</button><button @click="checked=[]">清空</button></div>
       <div class="scroll">
-       <div v-for="g in groupRows" :key="g.id" class="line" :class="{selected:g.id===location}">
-        <input type="checkbox" :aria-label="'勾选'+g.id" v-model="checked" :value="g.id" />
+       <div v-for="g in groupRows" :key="g.id" class="line" :class="{selected:g.id===location || checked.includes(g.id)}">
+        <input v-if="tool==='browse' || tool==='batch'" type="checkbox" :aria-label="'勾选'+g.id" v-model="checked" :value="g.id" />
         <button class="row grow" @click="selectGroup(g.id,true)">
          <b :style="{color:g.color}">{{g.id}} · {{states[g.state][0]}}</b><span>{{model.byKey.get(g.parent)?.name}}</span><small>{{g.dayCount}} 天 · {{g.count}} 次</small>
         </button>
@@ -151,10 +190,10 @@
  </section>
 </template>
 <script setup>
-import {computed,nextTick,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import {parkingViewDay} from '../parkingViews.js'
-import {states,blankEdits,buildOwnership,validPoint,center,meters,moveEvents,conclusion} from '../parkingOwnership.js'
+import {states,blankEdits,buildOwnership,validPoint,center,meters,moveEvents,conclusion,adjustLocations,mergeLocations} from '../parkingOwnership.js'
 import {listPlans,storePlan,readPlan} from '../parkingLibrary.js'
 
 const props=defineProps({api:Function,companies:Array,result:Object,sourcePoints:Array,sourceName:String,
@@ -227,7 +266,7 @@ watch(target,t=>{
   if (!saving.value) {report.value=null;showReport.value=false}
   if (!t && props.active) emit('view','hotspot')
 })
-watch(()=>props.active,resetSelection)
+
 const showParents=ref(true),low=ref(true),visible=ref(Object.keys(states)),map=ref(null)
 const tab=ref('groups'),parent=ref(''),location=ref(''),search=ref(''),checked=ref([])
 const mappable=computed(()=>model.value.parents.filter(validPoint))
@@ -236,13 +275,85 @@ const current=computed(()=>shown.value.find(g=>g.id===location.value))
 const parentRows=computed(()=>model.value.parents.filter(p=>(p.name+p.key).includes(search.value)))
 const groupRows=computed(()=>shown.value.filter(g=>(!parent.value || g.items.some(i=>i.parent===parent.value)) &&
   (g.id.includes(search.value.toUpperCase()) || g.items.some(i=>i.name.includes(search.value)))))
+const tools={browse:'浏览',batch:'批量选择',assign:'快速归属',black:'快速标黑'}
+const tool=ref('browse'),goal=ref(''),notice=ref(''),boxing=ref(false),keep=ref(''),mergeDialog=ref(null)
+const blocked=computed(()=>props.locked || loading.value || saving.value)
+const picked=computed(()=>shown.value.filter(g=>checked.value.includes(g.id)))
+const canRestore=computed(()=>picked.value.some(g=>target.value.edits.groups[g.key]?.state==='skip'))
+const hint=computed(()=>{
+ if(boxing.value)return '拖动框选可见停车点，松开后可继续点选增减'
+ if(tool.value==='batch')return '点击圆点增减选择，点击绿色方块指定父点'
+ if(tool.value==='black')return '点击圆点标记为非收运，再点灰色位置恢复'
+ if(tool.value==='assign')return goal.value?'点击停车位置归属到「'+model.value.byKey.get(goal.value)?.name+'」，点绿色方块换目标':'先选绿色岗位点，再连续点击停车位置'
+ return ''
+})
+function setTool(id){
+ tool.value=id;goal.value='';boxing.value=false;notice.value=''
+ const retained=id==='batch'?checked.value:[]
+ resetSelection()
+ checked.value=retained
+ if(id==='assign' || id==='batch')showParents.value=true
+ tab.value='groups'
+}
+function exitTool(){setTool('browse')}
+watch([target,()=>props.result,()=>props.active],()=>{
+ exitTool()
+ mergeDialog.value?.close()
+})
+function pendingOnly(){
+ notice.value=''
+ clearFilters()
+ visible.value=['none','pending','mixed']
+}
+function addBox(ids){
+ if(!boxing.value || blocked.value)return
+ checked.value=[...new Set([...checked.value,...ids])]
+ boxing.value=false
+ notice.value=ids.length?'':'框内没有可见停车点'
+}
+function adjust(groups,action){
+ if(blocked.value || !groups.length || (action==='manual' && !model.value.byKey.has(goal.value)))return
+ const edits=clone(target.value.edits)
+ const {changed,protectedCount}=adjustLocations(edits,groups,action,goal.value)
+ if(changed)commitEdits(edits)
+ const verb={manual:'归属',skip:'标黑',restore:'恢复'}[action]
+ notice.value=(changed?'已'+verb+' '+changed+' 个位置':'没有可更改的位置')+
+   (protectedCount?'，保留 '+protectedCount+' 条单次调整或补入记录，可在浏览模式逐条修改。':'')
+}
+function startMerge(){
+ if(picked.value.length<2)return
+ keep.value=''
+ mergeDialog.value.showModal()
+}
+function mergeSelected(){
+ if(blocked.value)return
+ const edits=clone(target.value.edits)
+ if(!mergeLocations(model.value,edits,picked.value,keep.value))return
+ mergeDialog.value.close()
+ commitEdits(edits)
+ notice.value='已合并到 '+keep.value+'，单次调整已保留。'
+}
+function shortcut(e){
+ if(!props.active || !target.value || blocked.value || dialog.value?.open || mergeDialog.value?.open ||
+    e.target.closest?.('input:not([type=checkbox]),textarea,[contenteditable=true]'))return
+ if(e.key==='Escape' && tool.value!=='browse'){
+   if(boxing.value)boxing.value=false
+   else exitTool()
+ }else if((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z' &&
+    (tool.value!=='browse' || e.target.closest?.('.ownership')) && target.value.undo.length){
+   e.preventDefault()
+   if(!e.repeat)undo()
+ }
+}
+onMounted(()=>window.addEventListener('keydown',shortcut))
+onBeforeUnmount(()=>window.removeEventListener('keydown',shortcut))
 const links=computed(()=>{
   if (!showParents.value) return []
   const lines=[]
   for (const g of shown.value) {
     for (const key of new Set(g.items.map(i=>i.parent))) {
       const p=model.value.byKey.get(key)
-      if (p && validPoint(p) && (parent.value===key || g.id===location.value)) lines.push({p,g})
+      if (p && validPoint(p) && (parent.value===key || goal.value===key || g.id===location.value)) lines.push({p,g})
     }
   }
   return lines
@@ -252,10 +363,27 @@ function clearFilters(){
 }
 watch([visible,low],resetSelection,{flush:'sync'})
 function selectParent(key,focus=false){
+  if(tool.value!=='browse'){
+    if(tool.value!=='black'){goal.value=key;notice.value='';boxing.value=false}
+    return
+  }
   clearFilters();tab.value='groups';parent.value=key
   if (focus) nextTick(()=>map.value?.focusParent(key))
 }
 function selectGroup(id,focus=false){
+  if(tool.value!=='browse'){
+    if(blocked.value)return
+    const g=shown.value.find(g=>g.id===id)
+    if(!g)return
+    notice.value=''
+    if(tool.value==='batch'){
+      checked.value=checked.value.includes(id)?checked.value.filter(k=>k!==id):[...checked.value,id]
+    }else if(tool.value==='black'){
+      adjust([g],target.value.edits.groups[g.key]?.state==='skip'?'restore':'skip')
+    }else if(goal.value)adjust([g],'manual')
+    else notice.value='请先选择目标岗位点。'
+    return
+  }
   tab.value='groups';location.value=id;search.value=''
   if (!model.value.byKey.get(parent.value)?.locations.has(id)) parent.value=''
   if (focus) map.value?.focusHotspot(id)
@@ -288,9 +416,13 @@ function editEvent(e){
 }
 const dirty=ref(false)
 function change(fn){
-  const t=target.value
-  const edits=clone(t.edits)
+  const edits=clone(target.value.edits)
   fn(edits)
+  commitEdits(edits)
+}
+function commitEdits(edits){
+  const t=target.value
+  boxing.value=false
   t.undo.push(t.edits)
   if (t.undo.length>30) t.undo.shift()
   t.edits=edits;dirty.value=true;checked.value=[]
@@ -298,6 +430,9 @@ function change(fn){
   showReport.value=false
 }
 function undo(){
+  if(blocked.value || !target.value?.undo.length)return
+  notice.value='已撤销上一步'
+  boxing.value=false
   target.value.edits=target.value.undo.pop()
   dirty.value=true;resetSelection();showReport.value=false;message.value='已撤销上一次调整。'
 }
@@ -342,7 +477,11 @@ function apply(){
       if (action.value==='reset') delete dict[key]
       else dict[key]=decision
     }
-    if (scope.value==='group') for (const g of groups) {
+    if(scope.value==='group' && action.value==='skip'){
+      adjustLocations(edits,groups.filter(g=>!g.events[0].supplement),'skip')
+      for(const g of groups.filter(g=>g.events[0].supplement))update(edits.singles,g.events[0].eventId)
+    }
+    else if (scope.value==='group') for (const g of groups) {
       if (g.events[0].supplement) update(edits.singles,g.events[0].eventId)
       else update(edits.groups,g.key)
     }
@@ -411,6 +550,12 @@ defineExpose({editEvent,editGroups,label,model,mappable,dirty})
 .ownership button{font-size:13px;padding:7px 10px;border-radius:6px}
 .ownership button.primary{background:#1565c0;color:white}
 .filters,.report,.card{background:#f1f6fc;border-radius:8px;padding:12px}
+.tools{margin:10px 0;padding:8px 0}
+.tools .modes{display:flex;gap:3px;padding:3px;border-radius:8px;background:#eaf1fa;flex-wrap:wrap}
+.tools .modes button{background:transparent;color:#335476;border:0}
+.tools .modes button[aria-pressed=true]{background:#155db5;color:white}
+.tools .batch{margin-top:8px}
+.tools p{margin:6px 0 0;color:#155db5}
 .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(380px,1fr);gap:14px}
 .side{min-width:0}
 .scroll,.candidates{max-height:330px;overflow:auto;margin-top:10px}

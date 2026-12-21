@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildOwnership,blankEdits,moveEvents,conclusion,suggest,planParents} from '../src/parkingOwnership.js'
+import {adjustLocations,mergeLocations,buildOwnership,blankEdits,moveEvents,conclusion,suggest,planParents} from '../src/parkingOwnership.js'
 
 const point=(id,x)=>({facilityId:id,facilityName:'点'+id,longitude:118+x,latitude:36})
 const event=(eventId,id,x,day='2026-11-11')=>({
@@ -76,4 +76,58 @@ test('未计入停车仅明确补入，一条原始记录只算一次，取消�
   assert.equal(report.records.length,5)
   delete t.edits.singles.x
   assert.equal(buildOwnership(r,t).byEvent.size,4)
+})
+
+test('多点归属保留独立位置，批量标黑、保存后恢复及一次撤销',()=>{
+ const t=target(),r=data(),m=()=>buildOwnership(r,t)
+ const groups=m().locations
+ assert.equal(adjustLocations(t.edits,groups,'manual','facility:2').changed,3)
+ assert.equal(m().parents[1].locations.size,3)
+ const undo=structuredClone(t.edits)
+ assert.equal(adjustLocations(t.edits,groups,'skip').changed,3)
+ assert.equal(conclusion(m()).counts.skip,4)
+ assert.equal(m().parents[1].count,0)
+ const saved=JSON.parse(JSON.stringify(t.edits))
+ adjustLocations(saved,groups,'restore')
+ assert.deepEqual(saved,undo)
+ t.edits=undo
+ assert.equal(m().parents[1].count,4)
+ assert.equal(m().parents[1].dayCount,2)
+})
+
+test('快捷操作保留单次改挂和补入项，自动建议标黑恢复后按最新半径判断',()=>{
+ const r=data(),t=target()
+ t.edits.singles.b=manual
+ t.edits.singles.x=manual
+ const groups=buildOwnership(r,t).locations
+ assert.deepEqual(adjustLocations(t.edits,groups,'skip'),{changed:3,protectedCount:2})
+ assert.equal(buildOwnership(r,t).parents[1].count,2)
+ assert.equal(adjustLocations(t.edits,groups,'skip').changed,0)
+ t.radius=2
+ adjustLocations(t.edits,groups,'restore')
+ assert.equal(buildOwnership(r,t).byEvent.get('c').state,'none')
+ assert.equal(buildOwnership(r,t).byEvent.get('a').state,'auto')
+ assert.deepEqual(t.edits.groups,{})
+})
+
+test('合并保留目标岗位、单次例外和全部事件，目标坐标变化不自动改挂',()=>{
+ const r=data(),t=target(),before=structuredClone(r)
+ t.edits.singles.b=manual
+ const m=buildOwnership(r,t)
+ assert.equal(mergeLocations(m,t.edits,m.locations,'P1'),true)
+ const a=buildOwnership(r,t)
+ assert.equal(a.locations.length,1)
+ assert.equal(a.parents[0].count,3)
+ assert.equal(a.parents[1].count,1)
+ assert.equal(a.byEvent.size,4)
+ assert.deepEqual(a.review,[])
+ assert.deepEqual(r,before)
+})
+test('无目标、未勾选目标、含补入记录不执行合并',()=>{
+ const r=data(),t=target()
+ t.edits.singles.x=manual
+ const m=buildOwnership(r,t),before=structuredClone(t.edits)
+ for(const dest of ['','P1','P99'])assert.equal(mergeLocations(m,t.edits,m.locations,dest),false)
+ assert.equal(mergeLocations(m,t.edits,m.locations.filter(g=>g.id!=='P1'),'P1'),false)
+ assert.deepEqual(t.edits,before)
 })
