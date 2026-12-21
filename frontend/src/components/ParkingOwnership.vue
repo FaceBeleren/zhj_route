@@ -54,7 +54,7 @@
    <div v-for="key in model.review" :key="key" class="line">{{reviewLabel(key)}}</div>
   </details>
   <section v-if="report && showReport" class="report">
-   <div class="line"><strong>已保存的结论 · {{report.name}}</strong><button @click="download">导出完整方案 JSON</button></div>
+   <div class="line"><strong>已保存的结论 · {{report.name}}</strong><button class="primary" @click="emit('work',report.id)">进入作业分析 →</button><button @click="download">导出完整方案 JSON</button></div>
    <p>{{report.targetName}} · 统计整个分析期，含未逐日检查的记录。按事件去重，每个岗位点的停车天数按自然日去重。停车次数不等于收运次数。</p>
    <p>{{report.points.filter(p=>!p.added).length}} 个原岗位点，{{report.points.filter(p=>p.added).length}} 个新增点，{{report.points.filter(p=>!p.count).length}} 个暂无归属记录。{{report.records.length}} 条停车事件，其中人工补入 {{report.records.filter(i=>i.supplement).length}} 条。</p>
    <div class="line"><span v-for="s in ['auto','manual','pending','none','skip']" :key="s" :style="{color:states[s][1]}">{{states[s][0]}} {{report.counts[s]}} 次</span></div>
@@ -159,7 +159,7 @@ import {listPlans,storePlan,readPlan} from '../parkingLibrary.js'
 
 const props=defineProps({api:Function,companies:Array,result:Object,sourcePoints:Array,sourceName:String,
   active:Boolean,locked:Boolean,snapshot:Function})
-const emit=defineEmits(['view','restore','day'])
+const emit=defineEmits(['view','restore','day','work'])
 const clone=v=>JSON.parse(JSON.stringify(v))
 const clock=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const mode=ref('source'),keyword=ref(''),company=ref(''),jobs=ref([]),job=ref('')
