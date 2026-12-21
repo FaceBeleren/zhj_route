@@ -167,75 +167,58 @@ public class ParkingAnalysisService {
             t.total=windows.size();
             List<ParkingCluster.Event> events=new ArrayList<>(); List<Map<String,Object>> coverage=new ArrayList<>(); Set<String> unique=new HashSet<>();
             List<ParkingCluster.Event> excludedEvents=new ArrayList<>();
-            int supplementalFailures=0;
             boolean supplementalTruncated=false;
             int minutes=(int)number(t.request,"stopMinutes",2,1,120), invalidEvents=0;
+            // 上游使用严格大于，且 stopTime 参与速度修正。仅 1 分钟下限需传 0。
+            int queryMinutes=minutes==1?0:1;
+            long minimum=minutes*60000L;
             for(Map.Entry<String,List<long[]>> entry:windows.entrySet()) {
                 check(t); String[] key=entry.getKey().split("\\|"); String car=key[0], day=key[1];
                 t.message="查询 "+car+" · "+day;
                 Map<String,Object> coverageRow=new LinkedHashMap<>(); coverageRow.put("carCode",car); coverageRow.put("day",day);
                 try {
-                    String cacheKey=unit+"|"+route+"|"+entry.getKey()+"|"+minutes;
+                    String cacheKey=unit+"|"+route+"|"+entry.getKey()+"|"+queryMinutes;
                     Cache hit=cache.get(cacheKey); boolean cached=hit!=null && System.currentTimeMillis()-hit.time<3600000;
-                    List<Map<String,Object>> raw=cached?hit.rows:clyx.stops(unit,route,car,day,minutes);
-                    if(!cached) cache.put(cacheKey,new Cache(raw)); check(t);
-                    List<Map<String,Object>> supplemental=raw;
-                    if(minutes>1) {
-                        try {
-                            check(t);
-                            String extraKey=unit+"|"+route+"|"+entry.getKey()+"|1";
-                            Cache extra=cache.get(extraKey);
-                            if(extra!=null && System.currentTimeMillis()-extra.time<3600000) supplemental=extra.rows;
-                            else {
-                                supplemental=clyx.stops(unit,route,car,day,1);
-                                cache.put(extraKey,new Cache(supplemental));
-                            }
-                        } catch(CancellationException e) { throw e; }
-                        catch(Exception e) { supplementalFailures++; }
-                    }
+                    List<Map<String,Object>> raw=cached?hit.rows:clyx.stops(unit,route,car,day,queryMinutes);
+                    if(!cached) cache.put(cacheKey,new Cache(raw));
                     check(t);
-                    List<Map<String,Object>> candidates=new ArrayList<>(raw);
-                    if(supplemental!=raw) candidates.addAll(supplemental);
-                    int accepted=0;
-                    List<ParkingCluster.Event> acceptedToday=new ArrayList<>();
-                    Set<String> excludedToday=new HashSet<>();
-                    for(int pass=0;pass<2;pass++) {
-                        for(Map<String,Object> r:pass==0?raw:candidates) {
-                            double lng=((Number)r.get("longitude")).doubleValue(), lat=((Number)r.get("latitude")).doubleValue();
-                            long a=((Number)r.get("startTime")).longValue(), b=((Number)r.get("endTime")).longValue();
-                            if(!Double.isFinite(lng)||!Double.isFinite(lat)||lng==0||lat==0||Math.abs(lng)>180||Math.abs(lat)>90||a<=0||b<=a) { if(pass==0) invalidEvents++; continue; }
-                            long originalStart=a, originalEnd=b;
-                            long ds=LocalDate.parse(day).atStartOfDay(CHINA).toInstant().toEpochMilli(); a=Math.max(a,ds); b=Math.min(b,ds+86400000L);
-                            List<long[]> intervals="day".equals(t.request.get("scope"))?Collections.singletonList(new long[]{a,b}):intersections(a,b,entry.getValue());
-                            String dailyStart=text(t.request.get("dailyStart")), dailyEnd=text(t.request.get("dailyEnd"));
-                            if(!dailyStart.isEmpty()) {
-                                long from=LocalTime.parse(dailyStart).toSecondOfDay()*1000L, to=LocalTime.parse(dailyEnd).toSecondOfDay()*1000L;
-                                List<long[]> daily=from<to?Collections.singletonList(new long[]{ds+from,ds+to}):Arrays.asList(new long[]{ds,ds+to},new long[]{ds+from,ds+86400000L});
-                                List<long[]> clipped=new ArrayList<>(); for(long[] interval:intervals) clipped.addAll(intersections(interval[0],interval[1],daily)); intervals=clipped;
-                            }
-                            if(b<=a) continue;
-                            if(pass==1) {
-                                long longest=intervals.stream().mapToLong(w->w[1]-w[0]).max().orElse(0);
-                                if(longest>=minutes*60000L) continue;
-                                final long candidateStart=a, candidateEnd=b;
-                                boolean overlaps=acceptedToday.stream().anyMatch(e->candidateStart<e.originalEndTime && candidateEnd>e.originalStartTime);
-                                if(!overlaps) {
-                                    ParkingCluster.Event e=new ParkingCluster.Event(car,lng,lat,a,b,originalStart,originalEnd);
-                                    e.excludedReason=longest==0?"时段外":b-a<minutes*60000L?"停车时长不足":"时段内停车时长不足";
-                                    if(excludedToday.add(e.eventId)) {
-                                            if(excludedEvents.size()<50000) excludedEvents.add(e);
-                                            else supplementalTruncated=true;
-                                        }
-                                }
-                                continue;
-                            }
-                            for(long[] interval:intervals) {
-                                if(interval[1]-interval[0]<minutes*60000L) continue;
-                                String signature=car+"|"+interval[0]+"|"+interval[1]+"|"+lng+"|"+lat;
-                                if(unique.add(signature)) { ParkingCluster.Event e=new ParkingCluster.Event(car,lng,lat,interval[0],interval[1],originalStart,originalEnd); events.add(e); acceptedToday.add(e); accepted++; }
-                            }
+                    int before=events.size();
+                    Map<String,ParkingCluster.Event> rejected=new LinkedHashMap<>();
+                    for(Map<String,Object> r:raw) {
+                        double lng=((Number)r.get("longitude")).doubleValue(), lat=((Number)r.get("latitude")).doubleValue();
+                        long a=((Number)r.get("startTime")).longValue(), b=((Number)r.get("endTime")).longValue();
+                        if(!Double.isFinite(lng)||!Double.isFinite(lat)||lng==0||lat==0||Math.abs(lng)>180||Math.abs(lat)>90||a<=0||b<=a) { invalidEvents++; continue; }
+                        long originalStart=a, originalEnd=b;
+                        long ds=LocalDate.parse(day).atStartOfDay(CHINA).toInstant().toEpochMilli(); a=Math.max(a,ds); b=Math.min(b,ds+86400000L);
+                        List<long[]> intervals="day".equals(t.request.get("scope"))?Collections.singletonList(new long[]{a,b}):intersections(a,b,entry.getValue());
+                        String dailyStart=text(t.request.get("dailyStart")), dailyEnd=text(t.request.get("dailyEnd"));
+                        if(!dailyStart.isEmpty()) {
+                            long from=LocalTime.parse(dailyStart).toSecondOfDay()*1000L, to=LocalTime.parse(dailyEnd).toSecondOfDay()*1000L;
+                            List<long[]> daily=from<to?Collections.singletonList(new long[]{ds+from,ds+to}):Arrays.asList(new long[]{ds,ds+to},new long[]{ds+from,ds+86400000L});
+                            List<long[]> clipped=new ArrayList<>(); for(long[] interval:intervals) clipped.addAll(intersections(interval[0],interval[1],daily)); intervals=clipped;
+                        }
+                        if(b<=a) continue;
+                        long longest=0;
+                        for(long[] interval:intervals) {
+                            long duration=interval[1]-interval[0];
+                            longest=Math.max(longest,duration);
+                            if(duration<minimum) continue;
+                            ParkingCluster.Event event=new ParkingCluster.Event(car,lng,lat,interval[0],interval[1],originalStart,originalEnd);
+                            if(unique.add(event.eventId)) events.add(event);
+                        }
+                        if(longest<minimum) {
+                            ParkingCluster.Event event=new ParkingCluster.Event(car,lng,lat,a,b,originalStart,originalEnd);
+                            event.excludedReason=longest==0?"时段外":b-a<minimum?"停车时长不足":"时段内停车时长不足";
+                            rejected.putIfAbsent(event.eventId,event);
                         }
                     }
+                    List<ParkingCluster.Event> acceptedToday=events.subList(before,events.size());
+                    for(ParkingCluster.Event event:rejected.values()) {
+                        if(acceptedToday.stream().anyMatch(e->event.startTime<e.originalEndTime && event.endTime>e.originalStartTime)) continue;
+                        if(excludedEvents.size()<50000) excludedEvents.add(event);
+                        else supplementalTruncated=true;
+                    }
+                    int accepted=acceptedToday.size();
                     coverageRow.put("status","SUCCESS"); coverageRow.put("rawCount",raw.size()); coverageRow.put("eventCount",accepted); coverageRow.put("cached",cached);
                 } catch(CancellationException e) { throw e; } catch(Exception e) {
                     coverageRow.put("status","FAILED"); coverageRow.put("message",e.getMessage());
@@ -248,10 +231,10 @@ public class ParkingAnalysisService {
             check(t);
             long failed=coverage.stream().filter(r->"FAILED".equals(r.get("status"))).count();
             Map<String,Object> result=new LinkedHashMap<>();
-            result.put("excludedEvents",excludedEvents); result.put("supplementalFailures",supplementalFailures); result.put("supplementalTruncated",supplementalTruncated);
+            result.put("excludedEvents",excludedEvents); result.put("supplementalFailures",0); result.put("supplementalTruncated",supplementalTruncated);
             result.put("groups",groups); result.put("events",events); result.put("eventCount",events.size()); result.put("hotspotCount",groups.size()); result.put("coverage",coverage);
             result.put("successfulVehicleDays",coverage.size()-failed); result.put("failedVehicleDays",failed); result.put("invalidEvents",invalidEvents); result.put("invalidWindows",invalidWindows); result.put("fullDayWindows",fullDayWindows);
-            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v3"); result.put("parameters",t.request);
+            result.put("coordinateSystem","BD09"); result.put("source","CLYX_STOP_CAR"); result.put("algorithmVersion","parking-v4"); result.put("parameters",t.request);
             t.result=result;
             t.status=failed>0?(failed==coverage.size()?"FAILED":"PARTIAL"):"SUCCESS";
             t.message=windows.isEmpty()?"没有可分析的岗位执行时段":failed>0?"部分车辆日期查询失败，本次结果未覆盖全部所选数据":"分析完成";

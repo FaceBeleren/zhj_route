@@ -12,7 +12,7 @@
    <p v-if="companyOnly" class="parking-note">按该公司所有岗位流水列车，默认不勾选。仅岗位执行时段取所选车在该公司各流水时段的并集。分析后可另选蒙层。</p>
    <div class="parking-vehicles"><div><strong>执行车辆<ParameterHelp name="执行车辆" text="按所选公司、岗位和日期的真实流水列出执行车辆，支持单选、多选，默认全选；替班车有对应流水时也会列出。次数与天数统计只使用勾选车辆。" /></strong><span>根据来源和日期查询执行流水，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
    <div class="parking-fields parking-parameters">
-    <label><span>最短停车（分钟）<ParameterHelp name="最短停车（分钟）" text="向车辆运行服务查询停车事件的时长门槛，单位为分钟。按岗位时段和每日时间截取后，不足该时长的停车片段也会排除。" /></span><input v-model.number="form.stopMinutes" type="number" min="1" max="120" step="1" :disabled="busy" @change="invalidate" /></label>
+    <label><span>最短停车（分钟）<ParameterHelp name="最短停车（分钟）" text="按岗位时段和每日时间截取后，停车片段达到该时长即计入。例如填 2 分钟，恰好 120 秒也计入。" /></span><input v-model.number="form.stopMinutes" type="number" min="1" max="120" step="1" :disabled="busy" @change="invalidate" /></label>
     <label><span>点位聚合半径（米）<ParameterHelp name="点位聚合半径（米）" text="停车点到候选热点中心的距离须严格小于该半径才可归组。中心会随成员移动，最终部分成员可能超界；可结合最大半径和分散警告检查。" /></span><input v-model.number="form.radius" type="number" min="5" max="1000" :disabled="busy" @change="invalidate" /></label>
     <label><span>最少出现天数<ParameterHelp name="最少出现天数" text="聚合后按出现的自然日数量筛选热点。同一天多次停车或多辆车停车只计一天；未达门槛的位置在日期和归属视角仍可查看。" /></span><input v-model.number="form.minDays" type="number" min="1" max="62" :disabled="busy" @change="invalidate" /></label>
     <label><span>最少停车次数<ParameterHelp name="最少停车次数" text="聚合后按有效停车事件总次数筛选热点。同一天可以计多次；此条件与最少出现天数同时生效。" /></span><input v-model.number="form.minCount" type="number" min="1" :disabled="busy" @change="invalidate" /></label>
@@ -73,7 +73,7 @@
      </template>
      <template v-else>
       <label><input v-model="showExcluded" type="checkbox" :disabled="!Array.isArray(result.excludedEvents)" /> 显示未计入停车</label>
-      <p v-if="showExcluded" class="parking-note">当天补充 {{visibleExcluded.length}} 条。补查使用 1 分钟门槛，覆盖本次已查询的车辆日。{{result.supplementalFailures?'有 '+result.supplementalFailures+' 个车辆日补查失败。':''}}{{result.supplementalTruncated?'补充记录达到展示上限。':''}}</p>
+      <p v-if="showExcluded" class="parking-note">当天补充 {{visibleExcluded.length}} 条。仅展示车辆运行服务返回的未计入记录。{{result.supplementalFailures?'有 '+result.supplementalFailures+' 个车辆日补查失败。':''}}{{result.supplementalTruncated?'补充记录达到展示上限。':''}}</p>
       <p class="parking-note">{{overnight?'班次开始日':'自然日'}} · 包含未达热点门槛的停车，切换视角不会重新查询或改变统计。</p>
       <div class="parking-table-scroll"><table><thead><tr><th>{{overnight?'班次日期':'日期'}}</th><th>停车次数</th><th>达标热点</th><th>累计时长</th></tr></thead><tbody>
        <tr v-for="d in dateRows" :key="d.day" :class="{selected:selectedDate===d.day}" tabindex="0" @click="selectedDate=d.day" @keydown.enter="selectedDate=d.day"><td>{{d.day}}<small v-if="excludedDates.has(d.day)"> · 已排除</small></td><td>{{d.count}}</td><td>{{d.hotspotCount}}</td><td>{{n(d.totalMinutes)}}分</td></tr>

@@ -70,7 +70,7 @@ class ClyxVehicleDayServiceTest {
     @Test
     void stopsPreservesEventTimesAndUsesConfigurableMinutes() {
         Map<String,Object> car = new HashMap<>(); car.put("carCode","A"); car.put("vehicleId","car-id");
-        when(flow.vehicles("unit","534","2026-12-08","2026-12-09")).thenReturn(Collections.singletonList(car));
+        when(flow.parkingVehicles("unit","534","2026-12-08","2026-12-09")).thenReturn(Collections.singletonList(car));
         RestTemplate http = (RestTemplate) ReflectionTestUtils.getField(service,"http");
         MockRestServiceServer server = MockRestServiceServer.createServer(http);
         server.expect(requestTo("http://example.test/cloud/clyx/gpsPosition/historyPosition.smvc?carId=car-id&startTime=1796745600000&endTime=1796831999999&stopTime=2&tenantId=tenant&userId=user"))
