@@ -1,18 +1,19 @@
 <template>
  <div class="parking-analysis">
   <section class="panel parking-filter">
-   <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || !routeId || !selectedCars.length || !dateValid" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
+   <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || (!routeId && !companyOnly) || !selectedCars.length || !dateValid" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
    <div class="parking-fields">
-    <label><span>项目公司<ParameterHelp name="项目公司" text="先选择目标岗位所属的项目公司，可输入公司名称筛选。" /></span><input v-model="companyKeyword" :disabled="busy" placeholder="输入公司名称查找" @input="clearCompany" /><select v-model="unitId" :disabled="busy" @change="companyChanged"><option value="">请选择项目公司</option><option v-for="c in filteredCompanies" :key="c.id" :value="String(c.id)">{{c.depName}}</option></select></label>
-    <label><span>目标岗位<ParameterHelp name="目标岗位" text="选择岗位后，将正式配置的班次起止时间自动带入每日时间，可手动修改或清空。车辆来自该岗位在所选日期范围内的真实执行流水。" /></span><select v-model="routeId" :disabled="busy || !unitId || loading" @change="jobChanged"><option value="">请选择岗位</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
+    <label><span>项目公司<ParameterHelp name="项目公司" text="先选择来源岗位所属的项目公司，可输入公司名称筛选。" /></span><input v-model="companyKeyword" :disabled="busy" placeholder="输入公司名称查找" @input="clearCompany" /><select v-model="unitId" :disabled="busy" @change="companyChanged"><option value="">请选择项目公司</option><option v-for="c in filteredCompanies" :key="c.id" :value="String(c.id)">{{c.depName}}</option></select></label>
+    <label><span>来源岗位<ParameterHelp name="来源岗位" text="选择岗位后，将正式配置的班次起止时间自动带入每日时间，可手动修改或清空。车辆来自该岗位在所选日期范围内的真实执行流水。" /></span><select v-model="sourceChoice" :disabled="busy || !unitId || loading" @change="jobChanged"><option value="">请选择岗位</option><option value="company">不限定岗位 · 按公司流水选车</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
     <label><span>开始日期<ParameterHelp name="开始日期" text="查询开始日期，包含当天。日期范围最多62天；时间均按北京时间处理。" /></span><input v-model="form.startDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
     <label><span>结束日期<ParameterHelp name="结束日期" text="查询结束日期，包含当天，不能晚于今天。当天尚未结束的岗位流水可能缺少有效收车时间。" /></span><input v-model="form.endDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
    </div>
-   <div class="parking-vehicles"><div><strong>执行车辆<ParameterHelp name="执行车辆" text="按所选公司、岗位和日期的真实流水列出执行车辆，支持单选、多选，默认全选；替班车有对应流水时也会列出。次数与天数统计只使用勾选车辆。" /></strong><span>按所选岗位和日期的真实流水获取，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
+   <p v-if="companyOnly" class="parking-note">按该公司所有岗位流水列车，默认不勾选。仅岗位执行时段取所选车在该公司各流水时段的并集。分析后可另选蒙层。</p>
+   <div class="parking-vehicles"><div><strong>执行车辆<ParameterHelp name="执行车辆" text="按所选公司、岗位和日期的真实流水列出执行车辆，支持单选、多选，默认全选；替班车有对应流水时也会列出。次数与天数统计只使用勾选车辆。" /></strong><span>根据来源和日期查询执行流水，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
    <div class="parking-fields parking-parameters">
     <label><span>最短停车（分钟）<ParameterHelp name="最短停车（分钟）" text="向车辆运行服务查询停车事件的时长门槛，单位为分钟。按岗位时段和每日时间截取后，不足该时长的停车片段也会排除。" /></span><input v-model.number="form.stopMinutes" type="number" min="1" max="120" step="1" :disabled="busy" @change="invalidate" /></label>
     <label><span>点位聚合半径（米）<ParameterHelp name="点位聚合半径（米）" text="停车点到候选热点中心的距离须严格小于该半径才可归组。中心会随成员移动，最终部分成员可能超界；可结合最大半径和分散警告检查。" /></span><input v-model.number="form.radius" type="number" min="5" max="1000" :disabled="busy" @change="invalidate" /></label>
-    <label><span>最少出现天数<ParameterHelp name="最少出现天数" text="聚合后按出现的自然日数量筛选热点。同一天多次停车或多辆车停车只计一天；不满足天数门槛的热点不显示。" /></span><input v-model.number="form.minDays" type="number" min="1" max="62" :disabled="busy" @change="invalidate" /></label>
+    <label><span>最少出现天数<ParameterHelp name="最少出现天数" text="聚合后按出现的自然日数量筛选热点。同一天多次停车或多辆车停车只计一天；未达门槛的位置在日期和归属视角仍可查看。" /></span><input v-model.number="form.minDays" type="number" min="1" max="62" :disabled="busy" @change="invalidate" /></label>
     <label><span>最少停车次数<ParameterHelp name="最少停车次数" text="聚合后按有效停车事件总次数筛选热点。同一天可以计多次；此条件与最少出现天数同时生效。" /></span><input v-model.number="form.minCount" type="number" min="1" :disabled="busy" @change="invalidate" /></label>
     <label><span>分析时段<ParameterHelp name="分析时段" text="仅岗位执行时段：按该岗位流水的实际出车、收车时间过滤，不读取岗位名称中的班次时间；重叠时段合并。若流水记为00:00—23:59:59，过滤仍接近全天，页面会提示；缺少有效出收车时间的流水会跳过。执行日车辆全天：查询该岗位有执行记录日期的车辆全天停车。每日时间默认带入岗位当前正式班次配置，可手动调整；只要每日时间非空，两种模式都会再与它取交集。" /></span><select v-model="form.scope" :disabled="busy" @change="invalidate"><option value="job">仅岗位执行时段</option><option value="day">执行日车辆全天</option></select></label>
     <label><span>聚合方式<ParameterHelp name="聚合方式" text="最近中心＋迭代校正：先将停车点加入半径内最近的热点并更新平均坐标，再最多8轮重新分配到最近中心、重算中心，归属不变时提前结束。旧算法：半径内有多个候选时优先加入停车次数最多的组。两者均不自动合并已形成的热点，也不保证全局最优。" /></span><select v-model="form.algorithm" :disabled="busy" @change="invalidate"><option value="nearest">最近中心 + 迭代校正</option><option value="legacy">旧算法：高频组优先</option></select></label>
@@ -28,7 +29,7 @@
     <article><span>有效停车事件</span><strong>{{result.eventCount}}</strong></article>
     <article><span>筛选后停车热点</span><strong>{{groups.length}}</strong></article>
     <article><span>查询成功 / 失败车辆日</span><strong>{{result.successfulVehicleDays}} / {{result.failedVehicleDays}}</strong></article>
-    <article><span>{{viewMode==='hotspot'?'选中热点出现天数':'选中日期停车次数'}}</span><strong>{{viewMode==='hotspot'?(selected?.dayCount || '—'):(selectedDay?.count ?? '—')}}</strong></article>
+    <article><span>{{viewMode==='ownership'?'归属分析位置数':viewMode==='hotspot'?'选中热点出现天数':'选中日期停车次数'}}</span><strong>{{viewMode==='ownership'?ownership?.model?.locations.length:viewMode==='hotspot'?(selected?.dayCount || '—'):(selectedDay?.count ?? '—')}}</strong></article>
    </section>
    <p v-if="result.fullDayWindows && result.parameters.scope==='job'" class="parking-error">有{{result.fullDayWindows}}条岗位流水覆盖近全天，流水时段无法区分其他班次。{{result.parameters.dailyStart?'本次已叠加每日时间过滤。':'可填写“每日时间”进一步筛选。'}}</p>
    <p v-if="result.invalidWindows" class="parking-error">有{{result.invalidWindows}}条岗位流水缺少有效出收车时段。{{result.parameters.scope==='job'?'本次已跳过这些时段，可能包括尚未结束的当日流水；可切换全天模式查询。':'全天模式按执行日期回退查询。'}}</p>
@@ -37,8 +38,9 @@
     <div class="parking-view-switch" role="tablist" aria-label="停车分析查看视角">
      <button type="button" role="tab" :aria-selected="viewMode==='hotspot'" :class="{active:viewMode==='hotspot'}" @click="switchView('hotspot')">按热点看</button>
      <button type="button" role="tab" :aria-selected="viewMode==='date'" :class="{active:viewMode==='date'}" @click="switchView('date')">按日期看</button>
+     <button v-if="ownership?.model" type="button" role="tab" :aria-selected="viewMode==='ownership'" :class="{active:viewMode==='ownership'}" @click="switchView('ownership')">按岗位归属看</button>
     </div>
-    <span>{{viewMode==='hotspot'?'选择位置，对比多天停车时间；点击时间图日期查看当天所有位置。':'选择日期，查看当天所有停车；点击热点名称查看它的多天记录。'}}</span>
+    <span>{{viewMode==='ownership'?'可随时保存，无需逐日检查。':viewMode==='hotspot'?'选择位置，对比多天停车时间；点击时间图日期查看当天所有位置。':'选择日期，查看当天所有停车；点击热点名称查看它的多天记录。'}}</span>
    </div>
    <p v-if="viewMode==='date' && !Array.isArray(result.events)" class="parking-error">此旧结果仅包含已达热点门槛的记录，重新分析后可查看当天全部停车。</p>
    <p v-if="viewMode==='date' && overnight" class="parking-note">夜班按班次开始日归类，凌晨记录归前一天；查询范围首尾可能只覆盖部分班次。</p>
@@ -50,10 +52,17 @@
     <button v-if="exclusionRules.length" type="button" :disabled="recalculating" @click="applyExclusions([])">全部恢复</button>
     <p v-if="exclusionError" role="alert">{{exclusionError}}</p>
    </section>
+  </template>
+  <p v-if="suspended && !busy && !result" class="parking-error">上次分析有未保存的调整。<button @click="restore(suspended)">回到上次分析</button></p>
+  <ParkingOwnership ref="ownership" :api="api" :companies="companies" :result="result" :source-points="planPoints"
+   :source-name="sourceName" :locked="busy || loading || recalculating" :active="viewMode==='ownership'" :snapshot="snapshot"
+   @view="switchView" @restore="restore" @day="openDate" />
+  <template v-if="result">
+   <template v-if="viewMode!=='ownership'">
    <div class="parking-results">
-    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents.filter(e=>!e.excludedReason):[]" :excluded="visibleExcluded" :plan="showPlan?planPoints:[]" :radius="Number(result.parameters.radius)" @select="selectMapHotspot" @clear-selection="clearMapSelection" />
+    <ParkingMap ref="parkingMap" :active-event="selectedParkingEvent" :groups="mapGroups" :selected="mapSelectedId" :raw="showRaw?detailEvents.filter(e=>!e.excludedReason):[]" :excluded="visibleExcluded" :plan="showPlan && ownership?.model?ownership.mappable:[]" :radius="Number(result.parameters.radius)" @select="selectMapHotspot" @clear-selection="clearMapSelection" />
     <section class="panel parking-hotspots">
-     <div class="parking-list-head"><h3>{{viewMode==='hotspot'?'热点列表':'日期列表'}}</h3><label><input v-model="showRaw" type="checkbox" />{{viewMode==='hotspot'?'选中热点原始停车':'当天原始停车'}}</label><label><input v-model="showPlan" type="checkbox" />规划点</label></div>
+     <div class="parking-list-head"><h3>{{viewMode==='hotspot'?'热点列表':'日期列表'}}</h3><label><input v-model="showRaw" type="checkbox" />{{viewMode==='hotspot'?'选中热点原始停车':'当天原始停车'}}</label><label><input v-model="showPlan" type="checkbox" />蒙层点</label></div>
      <p v-if="planWarning" class="parking-error">{{planWarning}}</p>
      <template v-if="viewMode==='hotspot'">
       <p v-if="!groups.length" class="parking-note">当前条件下没有停车热点，可切换“按日期看”查看未达门槛的停车。</p>
@@ -77,6 +86,8 @@
      <p v-else>{{selectedDay.cars.join('、') || '无计入停车'}} · {{selectedDay.count}}次停车 · {{selectedDay.hotspotCount}}个达标热点 · 未达门槛记录{{selectedDay.hiddenCount}}次 · 累计{{n(selectedDay.totalMinutes)}}分钟</p>
     </div><span v-if="viewMode==='hotspot'">{{selected.longitude.toFixed(6)}}, {{selected.latitude.toFixed(6)}}</span></div>
     <div class="parking-exclusion-actions">
+     <button v-if="ownership?.model && selected && viewMode==='hotspot'" @click="ownership.editGroups([selected.id])">调整整组归属</button>
+     <button v-if="ownership?.model && selectedParkingEvent" @click="ownership.editEvent(selectedParkingEvent)">调整选中停车</button>
      <template v-if="viewMode==='date'">
       <button type="button" :disabled="recalculating || (!selectedDay.count && !excludedByDate.get(selectedDate)?.length && !excludedDates.has(selectedDate))" @click="toggleDayExclusion">{{excludedDates.has(selectedDate)?'恢复这一天':'排除整天'}}</button>
      </template>
@@ -92,18 +103,20 @@
     <ParkingTimeline v-if="detailEvents.length" :key="viewMode+':'+(viewMode==='hotspot'?selectedId:selectedDate)" :events="detailEvents" :parameters="result.parameters" :selected-index="highlightedEvent" :row-mode="viewMode==='hotspot'?'date':'hotspot'" :selected-date="selectedDate" @select-event="selectTimelineEvent" @select-date="openDate" @select-hotspot="openHotspot" />
     <p v-else-if="viewMode==='date' && excludedDates.has(selectedDate)" class="parking-note">这一天已排除，可在上方恢复。</p>
     <p v-else class="parking-note">当天没有计入本次分析的停车记录。可能未执行该岗位、记录未查询成功，或停车未满足时段与时长条件。</p>
-    <div ref="detailTable" class="parking-table-scroll"><table><thead><tr><th>日期</th><th v-if="viewMode==='date'">位置</th><th>车辆</th><th>开始时间</th><th>结束时间</th><th>停车时长</th><th>经度</th><th>纬度</th></tr></thead><tbody>
+    <div ref="detailTable" class="parking-table-scroll"><table><thead><tr><th>日期</th><th v-if="viewMode==='date'">位置</th><th v-if="ownership?.model">岗位归属 · 点击调整</th><th>车辆</th><th>开始时间</th><th>结束时间</th><th>停车时长</th><th>经度</th><th>纬度</th></tr></thead><tbody>
      <tr v-for="(e,i) in detailEvents" :key="e.eventId || i" :data-event-index="i" :class="{'parking-event-selected':highlightedEvent===i}" role="button" tabindex="0" :aria-label="'在地图高亮 '+e.day+' '+e.carCode+' '+time(e.startTime)+' 的停车位置'" :aria-pressed="highlightedEvent===i" @click="selectTimelineEvent(i)" @keydown.enter="selectTimelineEvent(i)" @keydown.space.prevent="selectTimelineEvent(i)">
-      <td>{{e.day}}</td><td v-if="viewMode==='date'"><button v-if="e.hotspotVisible" class="parking-hotspot-link" @click.stop="openHotspot(e.hotspotId)" @keydown.enter.stop @keydown.space.stop>{{e.hotspotId}} ↗</button><span v-else-if="e.excludedReason">未计入 · {{e.excludedReason}}</span><span v-else>未达门槛{{e.hotspotId?' · '+e.hotspotId:''}}</span></td><td>{{e.carCode}}</td><td>{{time(e.startTime)}}</td><td>{{time(e.endTime)}}</td><td>{{n(e.minutes)}}分钟</td><td>{{e.longitude.toFixed(6)}}</td><td>{{e.latitude.toFixed(6)}}</td>
+      <td>{{e.day}}</td><td v-if="viewMode==='date'"><button v-if="e.hotspotVisible" class="parking-hotspot-link" @click.stop="openHotspot(e.hotspotId)" @keydown.enter.stop @keydown.space.stop>{{e.hotspotId}} ↗</button><span v-else-if="e.excludedReason">未计入 · {{e.excludedReason}}</span><span v-else>未达门槛{{e.hotspotId?' · '+e.hotspotId:''}}</span></td><td v-if="ownership?.model"><button class="parking-hotspot-link" @click.stop="ownership.editEvent(e)" @keydown.stop>{{ownership.label(e)}}</button></td><td>{{e.carCode}}</td><td>{{time(e.startTime)}}</td><td>{{time(e.endTime)}}</td><td>{{n(e.minutes)}}分钟</td><td>{{e.longitude.toFixed(6)}}</td><td>{{e.latitude.toFixed(6)}}</td>
      </tr>
     </tbody></table></div>
    </section>
+   </template>
   </template>
-  <section v-else-if="!busy" class="panel parking-empty"><h3>先选一个目标岗位</h3><p>选择日期和执行车辆，分析多天停车的重复位置。结果会显示热点分布、出现日期与每一次停车。</p></section>
+  <section v-else-if="!busy" class="panel parking-empty"><h3>先选择项目公司和执行车辆</h3><p>选择日期和执行车辆，分析多天停车的重复位置。结果会显示热点分布、出现日期与每一次停车。</p></section>
  </div>
 </template>
 <script setup>
 import { computed, watch, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import ParkingOwnership from './ParkingOwnership.vue'
 import ParkingMap from './ParkingMap.vue'
 import ParameterHelp from './ParameterHelp.vue'
 import ParkingTimeline from './ParkingTimeline.vue'
@@ -127,6 +140,42 @@ const today=dateString(new Date()), monthAgo=dateString(new Date(Date.now()-29*8
 const form=reactive({startDate:monthAgo,endDate:today,stopMinutes:2,radius:50,minDays:2,minCount:2,scope:'job',algorithm:'nearest',dailyStart:'',dailyEnd:''})
 const companies=ref([]), companyKeyword=ref(''), unitId=ref(''), jobs=ref([]), routeId=ref(''), vehicles=ref([]), selectedCars=ref([])
 const loading=ref(false), busy=ref(false), error=ref(''), task=ref(null), selectedId=ref(''), planPoints=ref([]), planWarning=ref(''), showRaw=ref(true),showPlan=ref(true)
+const ownership=ref(null),baseline=ref(null),companyOnly=ref(false)
+const sourceChoice=computed({
+ get:()=>companyOnly.value?'company':routeId.value,
+ set:v=>{companyOnly.value=v==='company';routeId.value=companyOnly.value?'':v}
+})
+const sourceName=computed(()=>{
+ const job=jobs.value.find(j=>String(j.id)===routeId.value)
+ return [job?.unitName,job?.routeName,'#'+routeId.value].filter(Boolean).join(' · ')
+})
+function snapshot(){
+ return {task:task.value,baseline:baseline.value,exclusions:exclusionRules.value,planPoints:planPoints.value,
+  jobs:jobs.value,vehicles:vehicles.value,view:viewMode.value,date:selectedDate.value,selected:selectedId.value,showExcluded:showExcluded.value}
+}
+function restore(data){
+ suspended.value=null
+ version++;loading.value=false;error.value='';planWarning.value='';companyKeyword.value='';resetExclusions()
+ const params=data.task.result.parameters
+ unitId.value=params.unitId;sourceChoice.value=params.routeId || 'company'
+ for(const key of Object.keys(form))form[key]=params[key]
+ jobs.value=data.jobs;vehicles.value=data.vehicles;selectedCars.value=[...params.carCodes]
+ task.value={...data.task,taskId:null,message:'已打开保存的停车分析'}
+ baseline.value=data.baseline;planPoints.value=data.planPoints;exclusionRules.value=data.exclusions
+ exclusionSequence=Math.max(0,...data.exclusions.map(r=>Number(r.key.split(':')[1]) || 0))
+ selectedId.value=data.selected;selectedDate.value=data.date;highlightedEvent.value=-1
+ showExcluded.value=data.showExcluded;viewMode.value=data.view
+}
+async function replay(dates,ids){
+ const original=baseline.value, params=original.parameters
+ const removed=new Set(ids)
+ const include=e=>!dates.includes(parkingViewDay(e,params))
+ const events=original.events.filter(e=>include(e) && !removed.has(e.eventId))
+ const replayed=await props.api('/api/parking-analysis/replay',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({...params,events})})
+ return {...original,...replayed,excludedEvents:original.excludedEvents.filter(include),
+   eventCount:events.length,hotspotCount:replayed.groups.length,removedEventCount:original.events.length-events.length}
+}
 let version=0, disposed=false, timer=null, resolveWait=null
 function normalizeShiftTime(value){
  const m=String(value || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/)
@@ -177,9 +226,11 @@ async function applyExclusions(rules){
  try{
   const dates=rules.map(rule=>rule.date).filter(Boolean)
   const eventIds=[...new Set(rules.flatMap(rule=>rule.eventIds || []))]
-  const updated=await props.api('/api/parking-analysis/tasks/'+source.taskId+'/recalculate',{
+  let updated
+  if(!source.taskId) updated=await replay(dates,eventIds)
+  else updated=await props.api('/api/parking-analysis/tasks/'+source.taskId+'/recalculate',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dates,eventIds})
-  })
+  }).catch(e=>{if(e.message.includes('过期'))return replay(dates,eventIds);throw e})
   if(disposed || task.value!==source)return
   const currentMembers=new Set(selected.value?.events.map(event=>event.eventId) || [])
   let best=null, bestCount=0
@@ -263,34 +314,39 @@ function openHotspot(id){if(groups.value.some(g=>g.id===id)){selectedId.value=id
 const terminal=computed(()=>task.value && !['QUEUED','RUNNING'].includes(task.value.status))
 const filteredCompanies=computed(()=>companies.value.filter(c=>c.depName?.includes(companyKeyword.value)||String(c.id)===unitId.value))
 const dateValid=computed(()=>form.startDate && form.endDate && form.endDate>=form.startDate && form.endDate<=today && (Date.parse(form.endDate)-Date.parse(form.startDate))/86400000<62)
-function invalidate(){ resetExclusions();task.value=null; selectedId.value='';selectedDate.value=''; error.value='' }
-function clearCompany(){ resetDailyTime();version++;unitId.value='';routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false;invalidate() }
+const suspended=ref(null)
+function invalidate(){
+ if(result.value && ownership.value?.dirty) suspended.value=snapshot()
+ baseline.value=null;resetExclusions();task.value=null; selectedId.value='';selectedDate.value=''; error.value='' }
+function clearCompany(){ invalidate();resetDailyTime();version++;unitId.value='';sourceChoice.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false }
 async function companyChanged(){
  resetDailyTime()
- const run=++version;routeId.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];invalidate()
+ invalidate();const run=++version;sourceChoice.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[]
  if(!unitId.value)return
  loading.value=true
  try{const rows=await props.api('/api/companies/'+unitId.value+'/routes?dataType=1');if(run===version)jobs.value=rows || []}
  catch(e){if(run===version)error.value=e.message}finally{if(run===version)loading.value=false}
 }
 async function loadVehicles(){
+ if(loading.value && !sourceChoice.value && !jobs.value.length)return
  const run=++version;invalidate();vehicles.value=[];selectedCars.value=[];planPoints.value=[];planWarning.value=''
- if(!routeId.value || !dateValid.value){loading.value=false;return}
+ if((!routeId.value && !companyOnly.value) || !dateValid.value){loading.value=false;return}
  loading.value=true
  try{
   const query=new URLSearchParams({unitId:unitId.value,routeId:routeId.value,startDate:form.startDate,endDate:form.endDate})
-  const [cars,points]=await Promise.allSettled([props.api('/api/flow-analysis/vehicles?'+query),props.api('/api/routes/'+routeId.value+'/plan-points')])
+  const [cars,points]=await Promise.allSettled([props.api((companyOnly.value?'/api/parking-analysis/vehicles?':'/api/flow-analysis/vehicles?')+query),companyOnly.value?[]:props.api('/api/routes/'+routeId.value+'/plan-points')])
   if(run!==version)return
   if(cars.status==='rejected')throw cars.reason
-  vehicles.value=cars.value || [];selectedCars.value=vehicles.value.map(v=>v.carCode)
-  if(points.status==='fulfilled')planPoints.value=(points.value || []).filter(p=>Number.isFinite(Number(p.longitude))&&Number.isFinite(Number(p.latitude)))
+  vehicles.value=cars.value || [];selectedCars.value=companyOnly.value?[]:vehicles.value.map(v=>v.carCode)
+  if(points.status==='fulfilled')planPoints.value=points.value || []
   else planWarning.value='岗位规划点未能加载：'+points.reason.message
  }catch(e){if(run===version)error.value=e.message}finally{if(run===version)loading.value=false}
 }
 const sleep=()=>new Promise(resolve=>{resolveWait=resolve;timer=setTimeout(()=>{resolveWait=null;resolve()},800)})
 async function start(){
  if(!!form.dailyStart!==!!form.dailyEnd || (form.dailyStart && form.dailyStart===form.dailyEnd)){error.value='每日起止时间须同时填写且不能相同';return}
- resetExclusions();error.value='';task.value=null;selectedId.value='';selectedDate.value='';showExcluded.value=false;busy.value=true
+ if(ownership.value?.dirty && !confirm('存在未保存调整。同车同期会按事件匹配，换车或换日期将开始新方案，是否继续？'))return
+ resetExclusions();error.value='';task.value=null;viewMode.value='hotspot';selectedId.value='';selectedDate.value='';showExcluded.value=false;busy.value=true
  try{
   const request={unitId:unitId.value,routeId:routeId.value,carCodes:[...selectedCars.value],...form}
   let state=await props.api('/api/parking-analysis/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
@@ -299,7 +355,7 @@ async function start(){
    await sleep();if(disposed)break
    state=await props.api('/api/parking-analysis/tasks/'+state.taskId);task.value=state
   }
-  if(!disposed){selectedId.value=groups.value[0]?.id || '';selectedDate.value=(dateRows.value.find(d=>d.count>0)||dateRows.value[0])?.day || ''}
+  if(!disposed){if(state.result)suspended.value=null;baseline.value=state.result;selectedId.value=groups.value[0]?.id || '';selectedDate.value=(dateRows.value.find(d=>d.count>0)||dateRows.value[0])?.day || ''}
  }catch(e){if(!disposed)error.value=e.message}finally{busy.value=false}
 }
 async function cancel(){if(!task.value?.taskId)return;try{task.value=await props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'})}catch(e){error.value=e.message}}

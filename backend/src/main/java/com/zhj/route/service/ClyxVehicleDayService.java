@@ -104,7 +104,7 @@ public class ClyxVehicleDayService {
         LocalDate date = LocalDate.parse(day);
         // 跨午夜的岗位流水可能在前一天开始，车辆当天仍在执行该岗位。
         String carId = null;
-        for (Map<String, Object> vehicle : flowAnalysisService.vehicles(unitId, routeId, date.minusDays(1).toString(), day)) {
+        for (Map<String, Object> vehicle : flowAnalysisService.parkingVehicles(unitId, routeId, date.minusDays(1).toString(), day)) {
             if (carCode.equals(String.valueOf(vehicle.get("carCode")))) {
                 Object id = vehicle.get("vehicleId");
                 if (id != null && !String.valueOf(id).isEmpty()) carId = String.valueOf(id);

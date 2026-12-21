@@ -27,7 +27,7 @@ public class ParkingAnalysisService {
     @PreDestroy public void close() { executor.shutdownNow(); }
     public Map<String,Object> start(Map<String,Object> request) {
         String unit=text(request.get("unitId")), route=text(request.get("routeId"));
-        if(unit.isEmpty() || route.isEmpty()) throw new IllegalArgumentException("请选择项目公司和岗位");
+        if(unit.isEmpty()) throw new IllegalArgumentException("请选择项目公司");
         LocalDate start=LocalDate.parse(text(request.get("startDate"))), end=LocalDate.parse(text(request.get("endDate")));
         long days=ChronoUnit.DAYS.between(start,end)+1;
         if(days<1 || days>62) throw new IllegalArgumentException("日期范围须为1至62天");
@@ -43,7 +43,7 @@ public class ParkingAnalysisService {
         Object selected=request.get("carCodes");
         if(!(selected instanceof List)) throw new IllegalArgumentException("请选择执行车辆");
         Set<String> allowed=new HashSet<>();
-        for(Map<String,Object> car:flow.vehicles(unit,route,start.toString(),end.toString())) allowed.add(text(car.get("carCode")));
+        for(Map<String,Object> car:flow.parkingVehicles(unit,route,start.toString(),end.toString())) allowed.add(text(car.get("carCode")));
         Set<String> cars=new TreeSet<>(); for(Object v:(List<?>)selected) cars.add(text(v));
         if(cars.isEmpty() || !allowed.containsAll(cars)) throw new IllegalArgumentException("所选车辆不属于该岗位统计期执行车辆");
         if(cars.size()*days>186) throw new IllegalArgumentException("每次最多查询186个车辆日，请缩短日期或减少车辆");
@@ -61,6 +61,33 @@ public class ParkingAnalysisService {
     public Map<String,Object> get(String id) { return task(id).view(); }
     public Map<String,Object> cancel(String id) {
         Task t=task(id); t.cancel.set(true); if(t.running()) { t.status="CANCELLED"; t.message="已停止分析"; } return t.view();
+    }
+    public List<Map<String,Object>> companyVehicles(String unit, String start, String end) {
+        return flow.parkingVehicles(unit,"",start,end);
+    }
+
+    /** 浏览器保存的分析可能早已超过任务有效期。只重放停车聚合，不查询车辆平台。 */
+    public Map<String,Object> replay(Map<String,Object> request) {
+        Object rows=request.get("events");
+        if (!(rows instanceof List) || ((List<?>)rows).size()>50000) throw new IllegalArgumentException("快照事件数量无效");
+        List<ParkingCluster.Event> events=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for (Object row:(List<?>)rows) {
+            if (!(row instanceof Map)) throw new IllegalArgumentException("快照事件无效");
+            Map<?,?> e=(Map<?,?>)row;
+            String car=text(e.get("carCode"));
+            double lng=Double.parseDouble(text(e.get("longitude"))),lat=Double.parseDouble(text(e.get("latitude")));
+            long start=Long.parseLong(text(e.get("startTime"))),end=Long.parseLong(text(e.get("endTime")));
+            if (car.isEmpty() || !(Math.abs(lng)<=180 && Math.abs(lat)<=90) || start<=0 || end<=start)
+                throw new IllegalArgumentException("快照坐标或时间无效");
+            ParkingCluster.Event event=new ParkingCluster.Event(car,lng,lat,start,end,
+                    Long.parseLong(text(e.get("originalStartTime"))),Long.parseLong(text(e.get("originalEndTime"))));
+            if (seen.add(event.eventId)) events.add(event);
+        }
+        Map<String,Object> result=new LinkedHashMap<>();
+        result.put("groups",groupEvents(events,request));
+        result.put("events",events);
+        return result;
     }
     public Map<String,Object> recalculate(String id, Map<String,Object> request) {
         Task task=task(id);
@@ -118,7 +145,13 @@ public class ParkingAnalysisService {
     private void run(Task t,String unit,String route,LocalDate start,LocalDate end,Set<String> cars) {
         try {
             check(t); t.status="RUNNING"; t.message="读取岗位执行时段";
-            List<Map<String,Object>> records=jdbc.queryForList("SELECT car_code AS carCode, car_start_time AS startTime, car_end_time AS endTime FROM ljszy_route_record WHERE been_deleted=0 AND unit_id=? AND route_id=? AND car_start_time<? AND (car_end_time>=? OR (car_end_time IS NULL AND car_start_time>=?)) ORDER BY car_start_time",unit,Long.valueOf(route),end.plusDays(1).atStartOfDay(),start.atStartOfDay(),start.atStartOfDay());
+            String sql="SELECT car_code AS carCode, car_start_time AS startTime, car_end_time AS endTime FROM ljszy_route_record "
+                    + "WHERE been_deleted=0 AND unit_id=? " + (route.isEmpty() ? "" : "AND route_id=? ")
+                    + "AND car_start_time<? AND (car_end_time>=? OR (car_end_time IS NULL AND car_start_time>=?)) ORDER BY car_start_time";
+            LocalDateTime until=end.plusDays(1).atStartOfDay(), fromDate=start.atStartOfDay();
+            List<Map<String,Object>> records=route.isEmpty()
+                    ? jdbc.queryForList(sql,unit,until,fromDate,fromDate)
+                    : jdbc.queryForList(sql,unit,Long.valueOf(route),until,fromDate,fromDate);
             Map<String,List<long[]>> windows=new TreeMap<>();
             int invalidWindows=0, fullDayWindows=0;
             for(Map<String,Object> row:records) {

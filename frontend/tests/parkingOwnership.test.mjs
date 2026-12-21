@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {buildOwnership,blankEdits,moveEvents,conclusion,suggest,planParents} from '../src/parkingOwnership.js'
+
+const point=(id,x)=>({facilityId:id,facilityName:'点'+id,longitude:118+x,latitude:36})
+const event=(eventId,id,x,day='2026-11-11')=>({
+  eventId,day,hotspotId:id,hotspotVisible:id.startsWith('P'),carCode:'A',startTime:1,endTime:60001,
+  longitude:118+x,latitude:36
+})
+const data=()=>({
+  events:[event('a','P1',0),event('b','P1',0,'2026-11-12'),event('c','U1',.0003),event('d','P2',.04)],
+  groups:[{id:'P1',longitude:118,latitude:36},{id:'P2',longitude:118.04,latitude:36}],
+  excludedEvents:[{...event('x','',.002),excludedReason:'时段外'}]
+})
+const target=()=>({rows:[point(1,0),point(2,.01)],edits:blankEdits(),radius:100,gap:20})
+const manual={state:'manual',parent:'facility:2'}
+test('切换岗位只改变建议，多位置同父点按日期去重，U 参与，远点未归属',()=>{
+  const r=data(),before=structuredClone(r), t=target()
+  const a=buildOwnership(r,t)
+  assert.equal(a.parents[0].locations.size,2)
+  assert.equal(a.parents[0].dayCount,2)
+  assert.equal(a.parents[0].count,3)
+  assert.equal(a.byEvent.get('d').state,'none')
+  const b=buildOwnership(r,{...t,rows:[point(3,.04)]})
+  assert.equal(b.byEvent.get('d').parent,'facility:3')
+  assert.deepEqual(r,before)
+  assert.deepEqual([...a.byEvent.keys()],[...b.byEvent.keys()])
+})
+test('重复绑定去重，缺坐标不参与，近似候选留空',()=>{
+  const parents=planParents([point(1,0),point(1,0),point(2,.0001),point(3,NaN)])
+  const r=suggest(point(0,0),parents,100,20)
+  assert.equal(r.candidates.length,2)
+  assert.equal(r.state,'pending')
+  assert.equal(r.parent,'')
+  assert.equal(suggest(point(0,0),parents,100,1).parent,'facility:1')
+})
+test('单次优先、改挂不重复，重算保留，不同目标隔离',()=>{
+  const r=data(),t=target()
+  t.edits.groups['a,b']=manual
+  t.edits.singles.b={state:'skip',parent:''}
+  t.radius=1
+  const report=conclusion(buildOwnership(r,t))
+  assert.equal(report.records.length,4)
+  assert.equal(report.counts.skip,1)
+  assert.equal(report.points[1].count,1)
+  assert.equal(buildOwnership(r,target()).byEvent.get('a').state,'auto')
+  r.events[0].hotspotId=r.events[1].hotspotId='U7'
+  assert.equal(buildOwnership(r,t).byEvent.get('a').state,'manual')
+  r.events[1].hotspotId='P8'
+  const changed=buildOwnership(r,t)
+  assert.deepEqual(changed.review,['a,b'])
+  assert.equal(changed.byEvent.get('a').state,'auto')
+  assert.equal(changed.byEvent.get('b').state,'skip')
+})
+test('整组与单条移入其他聚类，沿用目标组人工结果，原始分组不变',()=>{
+  const r=data(),t=target()
+  t.edits.groups.c=manual
+  moveEvents(buildOwnership(r,t),t.edits,['a'],'U1')
+  const m=buildOwnership(r,t)
+  assert.equal(m.byEvent.get('a').parent,'facility:2')
+  assert.equal(m.byEvent.get('b').parent,'facility:1')
+  moveEvents(m,t.edits,['b'],'U1')
+  const final=buildOwnership(r,t)
+  assert.equal(final.locations.length,2)
+  assert.equal(final.byEvent.size,4)
+  assert.equal(final.parents[1].count,3)
+  assert.equal(r.events[0].hotspotId,'P1')
+  assert.deepEqual(final.review,[])
+})
+test('未计入停车仅明确补入，一条原始记录只算一次，取消后恢复',()=>{
+  const r=data(),t=target()
+  r.excludedEvents.push(r.excludedEvents[0],r.events[0])
+  t.edits.singles.x=manual
+  const report=conclusion(buildOwnership(r,t))
+  assert.equal(report.records.filter(i=>i.supplement).length,1)
+  assert.equal(report.records.length,5)
+  delete t.edits.singles.x
+  assert.equal(buildOwnership(r,t).byEvent.size,4)
+})

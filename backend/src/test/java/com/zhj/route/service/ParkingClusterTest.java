@@ -8,6 +8,24 @@ class ParkingClusterTest {
         long start=LocalDate.parse(day).atTime(8,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
         return new ParkingCluster.Event(car,lng,36.8,start,start+minutes*60000L);
     }
+    @Test void replayKeepsStableEventsAndHiddenGroups() {
+        ParkingAnalysisService service=new ParkingAnalysisService(null,null,null);
+        ParkingCluster.Event e=event("2026-12-01","A",118,2);
+        Map<String,Object> row=new HashMap<>();
+        row.put("longitude",e.longitude); row.put("latitude",e.latitude); row.put("carCode",e.carCode);
+        row.put("startTime",e.startTime); row.put("endTime",e.endTime);
+        row.put("originalStartTime",e.startTime); row.put("originalEndTime",e.endTime);
+        Map<String,Object> params=new HashMap<>();
+        params.put("events",Arrays.asList(row,row)); params.put("minDays",2);
+        Map<String,Object> replay=service.replay(params);
+        List<?> events=(List<?>)replay.get("events");
+        assertEquals(1,events.size());
+        ParkingCluster.Event restored=(ParkingCluster.Event)events.get(0);
+        assertEquals(e.eventId,restored.eventId);
+        assertEquals("U1",restored.hotspotId);
+        assertTrue(((List<?>)replay.get("groups")).isEmpty());
+        service.close();
+    }
     @Test void preservesDistinctDaysAcrossVehiclesAndDurationMedian() {
         List<ParkingCluster.Event> events=Arrays.asList(event("2026-12-01","A",118,2),event("2026-12-01","B",118.00001,4),event("2026-12-02","A",118.00002,60));
         Map<String,Object> group=ParkingCluster.cluster(events,50,false,2,2).get(0);
