@@ -70,3 +70,50 @@ test('读取旧停车快照，夜班跨日与补入事件去重，使用目标�
  assert.equal(analyzeWork(w).total.days,1)
  assert.deepEqual(plan,original)
 })
+
+function community(n){
+ const w=sample()
+ w.points[0].bins=[{liter:660,count:12}]
+ w.records=days.flatMap((day,i)=>['P2','P11',...(i<n?['P29']:[]),'P55','U1','P57'].map((location,j)=>({
+   ...event(day,day+location,j*3),location,state:['P55','U1','P57'].includes(location)?'skip':j?'manual':'auto'
+ })))
+ return w
+}
+for(const [n,expected] of [[15,6600],[5,5720]]){
+ test('30、30、'+n+' 天按位置平分，标黑不占份额，每日估量与岗位汇总一致',()=>{
+  const w=community(n),a=analyzeWork(w),r=a.rows[0]
+  assert.deepEqual(r.locations.map(l=>[l.location,l.active,l.volume,l.daily]),[
+   ['P2',30,2640,2640],['P11',30,2640,2640],['P29',n,2640,2640*n/30]])
+  assert.equal(r.active,30)
+  assert.equal(r.count,30)
+  assert.equal(r.daily,expected)
+  assert.equal(a.total.daily,expected)
+  assert.equal(a.visits[0].estimate,7920)
+  assert.equal(a.visits.at(-1).estimate,5280)
+  assert.equal(a.visits.reduce((sum,v)=>sum+v.estimate,0)/30,expected)
+  w.points[0].manual={period:1,count:1}
+  assert.equal(analyzeWork(w).total.daily,7920)
+  assert.equal(analyzeWork(w).visits.at(-1).estimate,5280)
+ })
+}
+test('拆分访问、跨车重复不多算，排除日独有位置不分容量，单日低频位置参与',()=>{
+ const w=community(2)
+ w.days[0].status='已排除'
+ w.records.push({...event(days[0],'x'),location:'U9'},
+  {...event(days[1],'y',40,'facility:1','B'),location:'P2'},
+  {...event(days[1],'z',50),location:'P2'})
+ w.boundaries[days[1]+'P11']='split'
+ const a=analyzeWork(w),r=a.rows[0]
+ assert.deepEqual(r.locations.map(l=>l.active),[29,29,1])
+ assert.equal(r.daily,2640*59/29)
+ assert.equal(a.visits.filter(v=>v.day===days[1]).reduce((sum,v)=>sum+v.estimate,0),7920)
+ assert.equal(a.visits.find(v=>v.car==='B').estimate,0)
+})
+test('仅剩标黑和待确认时不从配置凭空产生估算',()=>{
+ const w=community(5)
+ w.points[0].configured={period:1,count:1}
+ for(const e of w.records)e.state=e.location==='P2'?'pending':'skip'
+ const a=analyzeWork(w)
+ assert.equal(a.rows[0].locations.length,0)
+ assert.equal(a.total.daily,null)
+})

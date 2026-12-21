@@ -81,7 +81,7 @@ export function visitsFor(work){
     let previous=null,trip=1,order=0,unloaded=false
     for(const e of list){
       const p=points.get(e.parent)
-      if(!p || e.state==='skip'){previous=null;continue}
+      if(!p || (e.state && !['auto','manual'].includes(e.state))){previous=null;continue}
       const boundary=work.boundaries[e.eventId]
       if(previous?.key===p.key && boundary!=='split' &&
         (boundary==='join'||e.start-previous.end<=work.mergeMinutes*60000)){
@@ -162,6 +162,30 @@ function typical(visits){
     support:g.ranks.length,rank:mean(g.ranks),arrival:median(g.arrivals)}))
     .sort((a,b)=>a.car.localeCompare(b.car)||a.rank-b.rank||a.arrival-b.arrival)
 }
+// 访问保留原来的分合与顺序。估量按岗位点、停车位置和班次日去重，记在首次到访车辆上。
+function allocateLocations(visits,days,volume){
+  const locations=new Map()
+  for(const v of visits){
+    v.firstLocations=[]
+    for(const {location} of v.events){
+      if(!location)continue
+      if(!locations.has(location))locations.set(location,{})
+      const counts=locations.get(location)
+      if(counts[v.day])continue
+      counts[v.day]=1
+      v.firstLocations.push(location)
+    }
+  }
+  if(!locations.size)return []
+  const share=volume?volume/locations.size:null
+  for(const v of visits)v.estimate=share==null?null:share*v.firstLocations.length
+  return [...locations].map(([location,counts])=>{
+    const active=Object.keys(counts).length
+    return {location,counts,active,volume:share,history:ratio(days.length,active),
+      daily:share==null?null:share*active/days.length}
+  }).sort((a,b)=>b.active-a.active || a.location.localeCompare(b.location,'en',{numeric:true}))
+}
+
 export function analyzeWork(work){
   const visits=visitsFor(work),days=work.days.filter(d=>!d.status).map(d=>d.day)
   const valid=new Set(days),usable=visits.filter(v=>valid.has(v.day))
@@ -171,11 +195,16 @@ export function analyzeWork(work){
     const items=byPoint.get(p.key),counts={}
     for(const v of items)counts[v.day]=(counts[v.day]||0)+1
     const stats=frequency(days,counts)
-    const adopted=p.useConfig?p.configured:p.manual || stats.adopted || p.configured
     const volume=sum(p.bins.map(b=>b.liter*b.count)) || null
+    const locations=p.type==='collect'?allocateLocations(items,days,volume):[]
+    // 等效频次仅用于容量估算，不替代岗位到访频次。旧记录没有聚类编号时沿用原口径。
+    const equivalent=locations.length?ratio(days.length*locations.length,sum(locations.map(l=>l.active))):null
+    const automatic=equivalent || stats.adopted || (items.length?p.configured:null)
+    const adopted=p.useConfig?p.configured:p.manual || automatic
     const daily=p.type==='collect' && volume && adopted?volume*adopted.count/adopted.period:null
-    return {...p,counts,...stats,inferred:stats.adopted,adopted,volume,daily,
-      origin:p.useConfig?'配置':p.manual?'人工':stats.adopted?'历史':p.configured?'配置':'待定',
+    if(p.type==='collect' && !locations.length)for(const v of items)v.estimate=volume
+    return {...p,counts,...stats,inferred:stats.adopted,adopted,volume,daily,locations,equivalent,automatic,
+      origin:p.useConfig?'配置':p.manual?'人工':equivalent || stats.adopted?'历史':automatic?'配置':'待定',
       avgStop:mean(items.map(v=>v.stop)),avgSpan:mean(items.map(v=>v.span)),
       arrival:median(items.map(v=>(v.start-Date.parse(v.day+'T00:00:00+08:00'))/60000))}
   })
