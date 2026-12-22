@@ -1,0 +1,122 @@
+const dateNumber=day=>Date.parse(day)/86400000
+const weekday=day=>new Date(day).getUTCDay()
+const weekNames='日一二三四五六'
+
+// 只提取常见到访日历。漏访、额外到访和同日次数偏差留作证据，不修改计量。
+export function inferCalendar(days,counts){
+  const active=days.filter(d=>counts[d]>0)
+  if(active.length<3)return null
+  const candidates=[]
+  function consider(period,match,label,weekdays){
+    const expected=days.filter(match)
+    const hits=expected.filter(d=>counts[d]>0)
+    if(hits.length<3 || hits.length/expected.length<.75 || hits.length/active.length<.75)return
+    const extra=active.filter(d=>!match(d)), missing=expected.filter(d=>!counts[d])
+    const errors=extra.length+missing.length
+    if(errors>Math.max(1,Math.floor(days.length*.15)))return
+    const repeats=hits.map(d=>counts[d]).sort((a,b)=>a-b)
+    const n=repeats[Math.floor((repeats.length-1)/2)]
+    const changed=hits.filter(d=>counts[d]!==n)
+    const stable=changed.length<=hits.length*.25
+    candidates.push({label:label+(stable?n+'次':'到访'),period,weekdays,extra,missing,changed,
+      errors,expected,phase:expected[0],count:stable?n:null})
+  }
+  const start=dateNumber(days[0])
+  for(const period of [1,2,3,4,5,6]){
+    for(let phase=0;phase<period;phase++){
+      consider(period,d=>(dateNumber(d)-start)%period===phase,period===1?'每天':'每'+period+'天')
+    }
+  }
+  if(days.length>=14){
+    const observed=[1,2,3,4,5,6,0].filter(w=>{
+      const ds=days.filter(d=>weekday(d)===w)
+      return ds.length>=2 && ds.filter(d=>counts[d]).length>ds.length/2
+    })
+    if(observed.length && observed.length<7){
+      const title=observed.join()==='1,2,3,4,5'?'工作日':'每周'+observed.map(w=>weekNames[w]).join('、')
+      consider(7,d=>observed.includes(weekday(d)),title+(observed.length>1?'各':''),observed)
+    }
+  }
+  return candidates.sort((a,b)=>a.errors-b.errors || a.period-b.period)[0] || null
+}
+
+export function calendarNote(c){
+  if(!c)return '当前日期分布没有稳定周期'
+  return [c.label,'参考起日 '+c.phase,c.extra.length?'额外到访 '+c.extra.join('、'):'',
+    c.missing.length?'未到访 '+c.missing.join('、'):'',c.changed.length?'次数不同 '+c.changed.join('、'):''].filter(Boolean).join(' · ')
+}
+
+function encode(rows,detail,nodes){
+  const seen=new Map()
+  return rows.map(v=>{
+    const key=JSON.stringify([v.key,detail?v.location:null])
+    const nth=(seen.get(key)||0)+1
+    seen.set(key,nth)
+    const id=JSON.stringify([key,nth])
+    if(!nodes.has(id))nodes.set(id,{id,key:v.key,location:v.location,name:v.name,nth,days:[],counts:{},ranks:[]})
+    const node=nodes.get(id)
+    node.days.push(v.day)
+    node.counts[v.day]=1
+    node.ranks.push(v.order)
+    return id
+  })
+}
+
+// 先固定高覆盖率的节点，只在顺序一致的记录中统计共同区间。
+// 避免一条偏离路线在每个区间都生成新的虚假组合。
+export function routePattern(visits,validDays,{car,trip=0,detail=false,minSupport=.8}){
+  const streams=new Map(validDays.map(d=>[d,[]]))
+  for(const v of visits){
+    if(v.car!==car || v.type!=='collect' || !streams.has(v.day))continue
+    if(trip && (!v.tripKnown || v.trip!==trip))continue
+    streams.get(v.day).push(v)
+  }
+  const nodes=new Map(),paths=[]
+  for(const [day,rows] of streams){
+    if(!rows.length)continue
+    rows.sort((a,b)=>a.order-b.order)
+    const ids=encode(rows,detail,nodes)
+    paths.push({day,ids,indices:new Map(ids.map((id,i)=>[id,i]))})
+  }
+  const days=paths.map(p=>p.day)
+  for(const node of nodes.values()){
+    node.calendar=inferCalendar(days,node.counts)
+    node.rank=node.ranks.reduce((a,b)=>a+b,0)/node.ranks.length
+  }
+  const candidates=[...nodes.values()].filter(n=>n.days.length>=Math.max(2,days.length*minSupport))
+    .sort((a,b)=>b.days.length-a.days.length || a.rank-b.rank)
+  const trunk=[]
+  let matching=paths
+  for(const node of candidates){
+    const present=matching.filter(p=>p.indices.has(node.id))
+    const slots=Array.from({length:trunk.length+1},()=>[])
+    for(const path of present){
+      const i=trunk.findIndex(id=>path.indices.get(id)>path.indices.get(node.id))
+      slots[i<0?trunk.length:i].push(path)
+    }
+    const best=slots.reduce((a,b)=>a.length>=b.length?a:b)
+    if(best.length<days.length*minSupport)continue
+    trunk.splice(slots.indexOf(best),0,node.id)
+    matching=best
+  }
+  const gaps=Array.from({length:trunk.length+1},()=>new Map())
+  for(const path of matching){
+    let from=0
+    for(const [i,id] of [...trunk,null].entries()){
+      const to=id===null?path.ids.length:path.indices.get(id)
+      const ids=path.ids.slice(from,to),key=JSON.stringify(ids)
+      if(!gaps[i].has(key))gaps[i].set(key,{ids,days:[]})
+      gaps[i].get(key).days.push(path.day)
+      from=to+1
+    }
+  }
+  const segments=[]
+  for(const [i,gap] of gaps.entries()){
+    const variants=[...gap.values()].sort((a,b)=>b.days.length-a.days.length)
+    if(variants.some(v=>v.ids.length))segments.push({variants})
+    if(i<trunk.length)segments.push({anchor:trunk[i]})
+  }
+  const matched=new Set(matching.map(p=>p.day))
+  return {nodes,days,trunk,segments,matched,exceptions:days.filter(d=>!matched.has(d)),
+    routes:new Map(paths.map(p=>[p.day,p.ids])),variantCount:new Set(paths.map(p=>JSON.stringify(p.ids))).size}
+}

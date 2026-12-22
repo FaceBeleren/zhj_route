@@ -1,3 +1,4 @@
+import {inferCalendar} from './routePatterns.js'
 import {restoreRules,rankVisits,tripStats} from './workRules.js'
 import {parkingViewDay,parkingEventKey} from './parkingViews.js'
 import {clockMinutes} from './parkingTimeline.js'
@@ -111,7 +112,7 @@ export function frequency(days,counts){
     gap:(Date.parse(d)-Date.parse(active[i]))/dayMs,observed:days.indexOf(d)-days.indexOf(active[i])
   })).filter(x=>x.gap===x.observed).map(x=>x.gap)
   const history=days.length?ratio(days.length,count):null
-  const metrics={history,count,active:active.length,meanGap:mean(intervals),medianGap:median(intervals),
+  const metrics={calendar:inferCalendar(days,counts),history,count,active:active.length,meanGap:mean(intervals),medianGap:median(intervals),
     longest:intervals.length?Math.max(...intervals):null}
   const result=(adopted,pattern)=>({...metrics,adopted,pattern})
   if(active.length<2)return result(null,count?'仅一天':'无访问')

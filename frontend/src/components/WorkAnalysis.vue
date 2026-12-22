@@ -49,7 +49,7 @@
         <td>{{r.bins.map(b=>b.liter+' × '+b.count).join('、') || (r.type==='collect'?'待维护':'—')}}</td>
         <td>{{num(r.volume)}}</td><td>{{r.active}} 天 / {{r.count}} 次</td>
         <template v-if="r.type==='collect'">
-         <td :title="r.configured?.source==='HISTORICAL_SCHEDULE'?'历史排班周期':'岗位绑定'">{{freq(r.configured)}}</td><td>{{freq(r.inferred)}} <small>{{r.pattern}}</small></td>
+         <td :title="r.configured?.source==='HISTORICAL_SCHEDULE'?'历史排班周期':'岗位绑定'">{{freq(r.configured)}}</td><td :title="calendarNote(r.calendar)">{{r.calendar?.label || r.pattern}} <small v-if="deviations(r)">偏差 {{deviations(r)}} 天</small></td>
          <td>{{freq(r.adopted)}} <small>{{r.equivalent && r.origin==='历史'?r.locations.length+'处平分折算':r.origin}}</small></td><td class="value">{{num(r.daily)}}</td>
         </template><td v-else colspan="4" class="sub">不参与垃圾量估算</td>
         <td>{{arrival(r.arrival)}}</td><td>{{num(r.avgStop)}} / {{num(r.avgSpan)}} 分</td><td>{{ranks(r)}}</td><td :title="r.rules.note">{{ruleText(r.rules)||'—'}} <small class="warn" v-if="r.conflicts">{{r.conflicts}} 次不符</small></td>
@@ -95,7 +95,7 @@
     <template v-if="tab===tabs[2]">
      <div class="bar toolbar">
       <select v-model="matrixDetail" aria-label="频次粒度"><option :value="false">岗位点</option><option :value="true">实际停车位置</option></select>
-      <p>数字为到访次数，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
+      <p>数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
      </div>
      <div class="scroll">
       <table class="matrix"><thead><tr><th>收运点</th><th>到访规律</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
@@ -103,8 +103,8 @@
       </tr></thead>
       <tbody><tr v-for="r in matrixRows" :key="JSON.stringify([r.key,r.location])">
        <td><button class="link" @click="r.location?editPosition(r):edit(r)">{{r.location?r.parentName+' · '+r.location+' '+r.name:r.name}}</button></td>
-       <td>{{r.pattern}} {{freq(r.history)}}</td><td>{{r.active}} / {{r.count}}</td><td>{{num(r.meanGap)}} / {{num(r.medianGap)}} / {{num(r.longest)}}</td>
-       <td v-for="(d,i) in work.days" :key="d.day"><button :title="d.day+' '+d.status" :class="d.status?'na':r.counts[d.day]>1?'many':r.counts[d.day]?'one':''" @click="openDay(i,r)">{{d.status?'—':r.counts[d.day]||'·'}}</button></td>
+       <td :title="calendarNote(r.calendar)">{{r.calendar?.label || r.pattern}} <small v-if="deviations(r)" class="warn">偏差 {{deviations(r)}} 天</small></td><td>{{r.active}} / {{r.count}}</td><td>{{num(r.meanGap)}} / {{num(r.medianGap)}} / {{num(r.longest)}}</td>
+       <td v-for="(d,i) in work.days" :key="d.day"><button :title="d.day+' '+(d.status || deviation(r,d.day))" :class="[deviation(r,d.day)?'different':'',d.status?'na':r.counts[d.day]>1?'many':r.counts[d.day]?'one':'']" @click="openDay(i,r)">{{d.status?'—':r.counts[d.day]||'·'}}</button></td>
       </tr></tbody></table>
      </div>
     </template>
@@ -142,14 +142,15 @@
      </template>
     </template>
     <template v-if="tab===tabs[3]">
-     <p>按每辆车每天的相对访问位置取平均，保留低频点和重复访问。顺序为历史参考，未必在某一天完整执行过。</p>
-     <div v-for="c in work.params.carCodes" :key="c">
+     <RoutePattern :stats="stats" :cars="work.params.carCodes" :days="validDays" @open-day="openRouteDay" @edit="editRouteNode">
+      <template #default="{car:c}">
       <h3>{{c}}</h3>
       <div class="bar route"><button v-for="(g,i) in steps(c)" :key="i" @click="edit(rowMap.get(g.key))">
        <b>{{i+1}}　{{g.name}}{{g.nth>1?' · 第'+g.nth+'次':''}}</b><small>{{arrival(g.arrival)}} · {{g.support}} 天</small>
       </button></div>
       <p v-if="!steps(c).length">无有效收运访问</p>
-     </div>
+      </template>
+     </RoutePattern>
     </template>
    </section>
    <dialog ref="positionDialog" @close="positionDraft=null">
@@ -215,6 +216,8 @@ import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
 import {timelineTick} from '../parkingTimeline.js'
 import {newBin,restoreRules,ruleText} from '../workRules.js'
 import WorkRules from './WorkRules.vue'
+import RoutePattern from './RoutePattern.vue'
+import {calendarNote} from '../routePatterns.js'
 import ParkingMap from './ParkingMap.vue'
 
 const props=defineProps({sourceId:String,api:Function})
@@ -235,6 +238,21 @@ const num=v=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:2})
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
 const arrival=v=>v==null?'—':timelineTick(Math.round(v))
 const week=d=>'日一二三四五六'[new Date(d).getUTCDay()]
+const validDays=computed(()=>work.value.days.filter(d=>!d.status).map(d=>d.day))
+const deviations=r=>r.calendar?r.calendar.errors+r.calendar.changed.length:0
+function deviation(r,day){
+ const c=r.calendar
+ return c?.extra.includes(day)?'额外到访':c?.missing.includes(day)?'未到访':c?.changed.includes(day)?'次数不同':''
+}
+function openRouteDay(d,c,positions){
+ dayIndex.value=work.value.days.findIndex(row=>row.day===d)
+ car.value=c;detail.value=positions;selected.value='';tab.value=tabs[1]
+}
+function editRouteNode(node){
+ const position=node.location && allPositions.value.find(l=>l.key===node.key && l.location===node.location)
+ if(position)editPosition(position)
+ else edit(rowMap.value.get(node.key))
+}
 const steps=c=>stats.value.typical.filter(v=>v.car===c)
 const ranks=r=>work.value.params.carCodes.map(c=>{
   const indices=steps(c).flatMap((v,i)=>v.key===r.key?[i+1]:[])
@@ -456,6 +474,7 @@ onMounted(async()=>{
 .work .matrix td,.work .matrix th{text-align:center;padding:4px}
 .work .matrix td:first-child{text-align:left}
 .matrix button:not(.link){width:43px;height:30px;padding:0;border:none;background:#f8fafc}
+.matrix button.different{box-shadow:inset 0 0 0 2px #ed8c26}
 .matrix button.one{background:#dbeafe;color:#1556a1}.matrix button.many{background:#2264c9;color:white}.matrix button.na{background:#e3e7ec;color:#64748b}
 .split{display:grid;grid-template-columns:1.6fr minmax(340px,1fr);gap:15px}
 .visits{max-height:615px;overflow:auto}.toolbar{margin:14px 0}
