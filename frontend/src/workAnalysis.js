@@ -1,3 +1,4 @@
+import {restoreRules,rankVisits,tripStats} from './workRules.js'
 import {parkingViewDay,parkingEventKey} from './parkingViews.js'
 import {clockMinutes} from './parkingTimeline.js'
 
@@ -63,9 +64,9 @@ export function prepareWork(plan,frequencies=[]){
   }
   // 查询首日的凌晨可能属于上一个未完整覆盖的班次。
   if(records.some(r=>r.day<params.startDate))days.unshift({day:dateAt(Date.parse(params.startDate)-dayMs),status:'夜班不完整'})
-  return {sourceId:summary.id,sourceName:summary.name,targetName:target.name,targetId:target.id,
+  return restoreRules({sourceId:summary.id,sourceName:summary.name,targetName:target.name,targetId:target.id,
     targetUnitId:target.unitId,coverage,exclusions:source.exclusions,
-    params,points,days,records,mergeMinutes:15,boundaries:{},name:summary.name}
+    params,points,days,records,mergeMinutes:15,boundaries:{},name:summary.name},plan)
 }
 
 export function visitsFor(work){
@@ -162,33 +163,78 @@ function typical(visits){
     support:g.ranks.length,rank:mean(g.ranks),arrival:median(g.arrivals)}))
     .sort((a,b)=>a.car.localeCompare(b.car)||a.rank-b.rank||a.arrival-b.arrival)
 }
-// 访问保留原来的分合与顺序。估量按岗位点、停车位置和班次日去重，记在首次到访车辆上。
-function allocateLocations(visits,days,volume){
-  const locations=new Map()
+// 在同一岗位访问内拆出实际停车位置，保留车辆、作业日和原始事件。
+function positionVisits(visits,points){
+  const steps=[]
+  let order=0
   for(const v of visits){
-    v.firstLocations=[]
-    for(const {location} of v.events){
-      if(!location)continue
-      if(!locations.has(location))locations.set(location,{})
-      const counts=locations.get(location)
-      if(counts[v.day])continue
-      counts[v.day]=1
-      v.firstLocations.push(location)
+    if(v.order===1)order=0
+    const p=points.get(v.key)
+    const groups=new Map()
+    for(const e of v.events){
+      const id=v.type==='collect'?e.location:''
+      if(!groups.has(id))groups.set(id,[])
+      groups.get(id).push(e)
     }
+    for(const [location,events] of groups){
+      const start=events[0].start,end=Math.max(...events.map(e=>e.end))
+      const alias=p.positionSettings?.[location]?.name
+      const name=location?p.name+' · '+(alias || location):p.name
+      steps.push({key:v.key,location,events,start,end,name,car:v.car,day:v.day,type:v.type,trip:v.trip,
+        order:++order,parentOrder:v.order,parentVisitId:v.events[0].eventId,span:(end-start)/60000,
+        stop:sum(events.map(e=>(e.end-e.start)/60000))})
+    }
+  }
+  return steps
+}
+
+function timing(items){
+  return {arrival:median(items.map(v=>(v.start-Date.parse(v.day+'T00:00:00+08:00'))/60000)),
+    avgStop:mean(items.map(v=>v.stop)),trips:tripStats(items),unknownTrips:items.filter(v=>!v.tripKnown).length,
+    conflicts:items.filter(v=>v.issues?.length).length}
+}
+
+function allocateLocations(visits,steps,days,volume,p){
+  const locations=new Map()
+  const parents=new Map(visits.map(v=>[v.events[0].eventId,v]))
+  for(const step of steps){
+    if(!step.location)continue
+    if(!locations.has(step.location))locations.set(step.location,[])
+    locations.get(step.location).push(step)
   }
   if(!locations.size)return []
   const share=volume?volume/locations.size:null
-  for(const v of visits)v.estimate=share==null?null:share*v.firstLocations.length
-  return [...locations].map(([location,counts])=>{
-    const active=Object.keys(counts).length
-    return {location,counts,active,volume:share,history:ratio(days.length,active),
-      daily:share==null?null:share*active/days.length}
+  for(const v of visits){v.firstLocations=[];v.estimate=share==null?null:0}
+  return [...locations].map(([location,items])=>{
+    const counts={}
+    for(const step of items){
+      const v=parents.get(step.parentVisitId)
+      const include=!counts[step.day] || p.repeatVisits
+      if(!counts[step.day])v.firstLocations.push(location)
+      counts[step.day]=(counts[step.day]||0)+1
+      step.estimate=share==null?null:include?share:0
+      if(share && include)v.estimate+=share
+    }
+    const stats=frequency(days,counts)
+    const estimatedCount=p.repeatVisits?stats.count:stats.active
+    const settings=p.positionSettings?.[location]
+    return {location,counts,...stats,...timing(items),volume:share,estimatedCount,
+      name:settings?.name || '',rules:settings?.rules || p.rules,custom:!!settings?.rules,
+      daily:share==null?null:share*estimatedCount/days.length}
   }).sort((a,b)=>b.active-a.active || a.location.localeCompare(b.location,'en',{numeric:true}))
 }
 
 export function analyzeWork(work){
   const visits=visitsFor(work),days=work.days.filter(d=>!d.status).map(d=>d.day)
   const valid=new Set(days),usable=visits.filter(v=>valid.has(v.day))
+  const points=new Map(work.points.map(p=>[p.key,p]))
+  const shiftStart=clockMinutes(work.params?.dailyStart)
+  const steps=positionVisits(visits,points)
+  const anchor=shiftStart==null?null:shiftStart*60
+  rankVisits(visits,points,anchor)
+  rankVisits(steps,points,anchor,new Map(visits.map(v=>[v.events[0].eventId,v])))
+  const byStep=new Map(work.points.map(p=>[p.key,[]]))
+  for(const step of steps)if(valid.has(step.day))byStep.get(step.key).push(step)
   const byPoint=new Map(work.points.map(p=>[p.key,[]]))
   for(const v of usable)byPoint.get(v.key).push(v)
   const rows=work.points.map(p=>{
@@ -196,17 +242,16 @@ export function analyzeWork(work){
     for(const v of items)counts[v.day]=(counts[v.day]||0)+1
     const stats=frequency(days,counts)
     const volume=sum(p.bins.map(b=>b.liter*b.count)) || null
-    const locations=p.type==='collect'?allocateLocations(items,days,volume):[]
+    const locations=p.type==='collect'?allocateLocations(items,byStep.get(p.key),days,volume,p):[]
     // 等效频次仅用于容量估算，不替代岗位到访频次。旧记录没有聚类编号时沿用原口径。
-    const equivalent=locations.length?ratio(days.length*locations.length,sum(locations.map(l=>l.active))):null
+    const equivalent=locations.length?ratio(days.length*locations.length,sum(locations.map(l=>l.estimatedCount))):null
     const automatic=equivalent || stats.adopted || (items.length?p.configured:null)
     const adopted=p.useConfig?p.configured:p.manual || automatic
     const daily=p.type==='collect' && volume && adopted?volume*adopted.count/adopted.period:null
-    if(p.type==='collect' && !locations.length)for(const v of items)v.estimate=volume
+    if(p.type==='collect' && !locations.length)for(const v of [...items,...byStep.get(p.key)])v.estimate=volume
     return {...p,counts,...stats,inferred:stats.adopted,adopted,volume,daily,locations,equivalent,automatic,
       origin:p.useConfig?'配置':p.manual?'人工':equivalent || stats.adopted?'历史':automatic?'配置':'待定',
-      avgStop:mean(items.map(v=>v.stop)),avgSpan:mean(items.map(v=>v.span)),
-      arrival:median(items.map(v=>(v.start-Date.parse(v.day+'T00:00:00+08:00'))/60000))}
+      ...timing(items),avgSpan:mean(items.map(v=>v.span))}
   })
   const collecting=rows.filter(p=>p.type==='collect'),known=collecting.filter(p=>p.daily!=null)
   const total={days:days.length,points:collecting.length,missing:collecting.length-known.length,
@@ -216,5 +261,5 @@ export function analyzeWork(work){
     daily:known.length?sum(known.map(p=>p.daily)):null,
     visits:days.length?sum(collecting.map(p=>p.count))/days.length:null,
     minutes:days.length?sum(usable.map(v=>v.span))/days.length:null}
-  return {rows,visits,total,typical:typical(usable.filter(v=>v.type==='collect'))}
+  return {rows,visits,steps,total,typical:typical(usable.filter(v=>v.type==='collect'))}
 }
