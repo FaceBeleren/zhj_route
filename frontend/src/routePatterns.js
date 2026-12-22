@@ -64,67 +64,8 @@ function encode(rows,detail,nodes){
 
 export const facilityLabels={disposal:'处理厂',station:'中转站',fuel:'加油站',wash:'清洗点',base:'车队 / 停车场'}
 
-// 编码带当天的访问序号，故每个 id 在一条路线中唯一。
-// 取主干节点在当天序列中的最长递增子序列，等长时优先较早到访的位置。
-function alignedSlots(trunk,indices){
-  const tails=[],prev=[]
-  for(let i=0;i<trunk.length;i++){
-    const at=indices.get(trunk[i])
-    if(at===undefined)continue
-    let lo=0,hi=tails.length
-    while(lo<hi){
-      const mid=(lo+hi)>>1
-      if(indices.get(trunk[tails[mid]])<at)lo=mid+1
-      else hi=mid
-    }
-    prev[i]=tails[lo-1]
-    tails[lo]=i
-  }
-  const slots=new Set()
-  for(let i=tails.at(-1);i!==undefined;i=prev[i])slots.add(i)
-  return slots
-}
-
-// 偶数列存放主干之间的实际访问，奇数列存放主干或跳过。
-// 每个日期在每列只能走一条分支，前移和后移都保留原访问 id。
-function alignRoutes(trunk,paths,nodes){
-  const columns=Array.from({length:2*trunk.length+1},()=>new Map())
-  function append(column,day,ids){
-    const key=JSON.stringify(ids)
-    if(!column.has(key))column.set(key,{ids,days:[]})
-    column.get(key).days.push(day)
-  }
-  for(const {ids,indices,day} of paths){
-    const slots=alignedSlots(trunk,indices)
-    // 未对齐的访问紧跟上一站，首站前移时放在树顶。
-    let from=0,gap=0
-    trunk.forEach((id,i)=>{
-      const hit=slots.has(i)
-      if(hit){
-        const to=indices.get(id)
-        append(columns[2*gap],day,ids.slice(from,to))
-        from=to+1
-        gap=i+1
-      }else append(columns[2*i+2],day,[])
-      append(columns[2*i+1],day,hit?[id]:[])
-    })
-    append(columns[2*gap],day,ids.slice(from))
-  }
-  const segments=[]
-  columns.forEach((column,i)=>{
-    const variants=[...column.values()].sort((a,b)=>b.days.length-a.days.length)
-    if(!variants.some(v=>v.ids.length))return
-    const slot=i%2?trunk[(i-1)/2]:null
-    if(slot && variants.length===1)segments.push({anchor:slot})
-    else segments.push({variants,slot})
-    for(const id of new Set(variants.flatMap(v=>v.ids))){
-      const node=nodes.get(id)
-      node.positions=(node.positions||0)+1
-    }
-  })
-  return segments
-}
-
+// 先固定高覆盖率的节点，只在顺序一致的记录中统计共同区间。
+// 避免一条偏离路线在每个区间都生成新的虚假组合。
 export function routePattern(visits,validDays,{car,trip=0,detail=false,minSupport=.8,showFacilities=false}){
   const streams=new Map(validDays.map(d=>[d,[]]))
   for(const v of visits){
@@ -164,7 +105,23 @@ export function routePattern(visits,validDays,{car,trip=0,detail=false,minSuppor
     trunk.splice(slots.indexOf(best),0,node.id)
     matching=best
   }
-  const segments=alignRoutes(trunk,paths,nodes)
+  const gaps=Array.from({length:trunk.length+1},()=>new Map())
+  for(const path of matching){
+    let from=0
+    for(const [i,id] of [...trunk,null].entries()){
+      const to=id===null?path.ids.length:path.indices.get(id)
+      const ids=path.ids.slice(from,to),key=JSON.stringify(ids)
+      if(!gaps[i].has(key))gaps[i].set(key,{ids,days:[]})
+      gaps[i].get(key).days.push(path.day)
+      from=to+1
+    }
+  }
+  const segments=[]
+  for(const [i,gap] of gaps.entries()){
+    const variants=[...gap.values()].sort((a,b)=>b.days.length-a.days.length)
+    if(variants.some(v=>v.ids.length))segments.push({variants})
+    if(i<trunk.length)segments.push({anchor:trunk[i]})
+  }
   const matched=new Set(matching.map(p=>p.day))
   return {nodes,days,trunk,segments,matched,exceptions:days.filter(d=>!matched.has(d)),
     routes:new Map(paths.map(p=>[p.day,p.ids])),variantCount:new Set(paths.map(p=>JSON.stringify(p.collection))).size}
