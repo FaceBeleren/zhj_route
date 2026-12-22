@@ -5,7 +5,7 @@
    <select v-model="detail" aria-label="经验粒度"><option :value="false">岗位点</option><option :value="true">实际停车位置</option></select>
    <select v-model="trip" aria-label="经验趟次"><option :value="0">全天</option><option v-for="t in trips" :key="t" :value="t">第 {{t}} 趟</option></select>
    <label>主干覆盖 <select v-model="support"><option v-for="n in [70,80,90,100]" :value="n" :key="n">{{n}}%</option></select></label>
-   <label>分支至少 <select v-model="minimum"><option v-for="n in [1,2,3,5]" :key="n" :value="n">{{n}} 天</option></select></label>
+   <label>分支展示 <select v-model="minimum" title="自动收起占比不超过 10% 的偶发走法，保留识别出的周期分支"><option :value="0">自动</option><option v-for="n in [1,2,3,5]" :key="n" :value="n">至少 {{n}} 天</option></select></label>
    <label v-if="!linear"><input type="checkbox" v-model="showFacilities"/> 显示辅助作业点</label>
    <label><input type="checkbox" v-model="linear"/> 原平均顺序</label>
   </div>
@@ -28,7 +28,7 @@
      <span v-if="i">→</span><b :class="kind(id)">{{name(id)}}</b>
     </template></div>
    </div>
-   <p v-else>点日期高亮当天路线，橙色日期表示主干有缺站或顺序变化。↕ 表示同一站可出现在不同位置，悬停可对照，点击查看该分支日期。</p>
+   <p v-else>点日期高亮当天路线，橙色日期表示主干有缺站或顺序变化。偶发调整默认收起，选日期自动展开。↕ 表示同一站可出现在不同位置。</p>
    <div v-if="picked" class="inspect">
     <b>{{picked.title}} · {{picked.days.length}} 天</b>
     <button v-if="picked.id" @click="emit('edit',tree.nodes.get(picked.id))">点位设置</button>
@@ -39,34 +39,33 @@
    <p v-if="!tree.days.length">没有可用的历史记录。</p>
    <p v-else-if="!tree.trunk.length">未找到稳定主干，按实际完整顺序分组。</p>
    <div class="chart" ref="chart" v-if="tree.days.length" :class="{tracking:day}">
-    <template v-for="(s,i) in segments" :key="i">
-     <i v-if="i && s.anchor && segments[i-1].anchor" class="arrow"></i>
-     <button v-if="s.anchor" class="node anchor" :class="[kind(s.anchor),{lit:day}]" @click="inspect(s.anchor)">
-      <b>{{numbered(s.anchor,day)}}</b><small>{{caption(s.anchor)}}</small>
-     </button>
-     <div v-else class="fork">
+    <template v-for="s in segments" :key="s.key">
+     <div v-if="s.control" :class="{adjustment:true,automatic:s.auto || s.open}">
+      <button :aria-expanded="s.open" :title="s.dates.join('、')" :disabled="s.auto" @click="expand(s.key)">
+       {{s.auto?'当天调整已展开':s.open?'收起调整':'展开调整'}} · {{s.auto?day.slice(5):s.hidden+' 种走法 · '+s.dates.length+' 天'}}
+      </button>
+     </div>
+     <div v-else class="fork" :class="{single:s.visible.length===1}">
       <div class="branches" :style="{'--lanes':s.visible.length}">
-       <svg v-if="s.visible.length" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
+       <svg v-if="s.visible.length>1" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
         <path v-for="(v,j) in s.visible" :key="j" :class="{chosen:day && v.days.includes(day)}" :d="curve(j,s.visible.length)"/>
        </svg>
        <div class="lanes">
         <div v-for="(v,j) in s.visible" :key="j" class="lane" :class="{muted:day && !v.days.includes(day),taken:day && v.days.includes(day)}">
-         <button class="count" :class="{lit:day && v.days.includes(day)}" @click="inspectBranch(v,s.slot)">{{branchLabel(v,s.slot)}} {{v.days.length}} 天</button>
+         <button v-if="s.visible.length>1" class="count" :class="{lit:day && v.days.includes(day)}" @click="inspectBranch(v,s.slot)">{{s.adjusted?(v.days.some(d=>s.adjusted.includes(d))?'调整':'常规示例'):branchLabel(v,s.slot)}} {{v.days.length}} 天</button>
          <template v-for="(id,n) in v.ids" :key="id">
           <i v-if="n" class="arrow"></i>
-          <button class="node" :class="[kind(id),{lit:day && v.days.includes(day),linked:hovered===id}]"
-            @mouseenter="hovered=id" @mouseleave="hovered=null" @focus="hovered=id" @blur="hovered=null" @click="inspect(id,v.days)">
-           <b>{{numbered(id,v.days.includes(day))}}</b><small>{{caption(id,v.days)}}</small>
+          <button class="node" :class="[kind(id),{anchor:s.visible.length===1,lit:day && v.days.includes(day),linked:hovered===id}]"
+            @mouseenter="hovered=id" @mouseleave="hovered=null" @focus="hovered=id" @blur="hovered=null" @click="inspect(id,s.visible.length>1?v.days:null)">
+           <b>{{numbered(id,v.days.includes(day),s.visible.length>1)}}</b><small>{{caption(id,s.visible.length>1?v.days:null)}}</small>
           </button>
          </template>
         </div>
        </div>
-       <svg v-if="s.visible.length" class="join" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
+       <svg v-if="s.visible.length>1" class="join" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
         <path v-for="(v,j) in s.visible" :key="j" :class="{chosen:day && v.days.includes(day)}" :d="curve(j,s.visible.length)"/>
        </svg>
       </div>
-      <button v-if="s.hidden" @click="expand(i)">展开另 {{s.hidden}} 种顺序</button>
-      <button v-else-if="expanded.includes(i)" @click="expand(i)">收起分支</button>
      </div>
     </template>
    </div>
@@ -74,11 +73,12 @@
  </div>
 </template>
 <script setup>
+import {routeIntervals,visibleIntervals} from '../routeIntervals.js'
 import {computed,ref,watch} from 'vue'
 import {routePattern,calendarNote,facilityLabels} from '../routePatterns.js'
 const props=defineProps({stats:Object,cars:Array,days:Array})
 const emit=defineEmits(['openDay','edit'])
-const car=ref(props.cars[0]),trip=ref(0),detail=ref(false),support=ref(80),minimum=ref(1)
+const car=ref(props.cars[0]),trip=ref(0),detail=ref(false),support=ref(80),minimum=ref(0)
 const hovered=ref(null),chart=ref(null)
 const showFacilities=ref(true)
 const linear=ref(false),day=ref(''),picked=ref(null),expanded=ref([])
@@ -90,16 +90,14 @@ watch(tree,t=>{
  hovered.value=null;picked.value=null;expanded.value=[]
  if(!t.routes.has(day.value))day.value=''
 },{flush:'sync'})
-const segments=computed(()=>tree.value.segments.map((s,i)=>{
- if(s.anchor)return s
- const visible=s.variants.filter((v,j)=>s.slot || expanded.value.includes(i) || j===0 || v.days.includes(day.value) ||
-   (j<5 && v.days.length>=minimum.value))
- return {slot:s.slot,visible,hidden:s.variants.length-visible.length}
-}))
+const intervals=computed(()=>routeIntervals(tree.value,minimum.value))
+watch([day,minimum],()=>{expanded.value=[];hovered.value=null},{flush:'sync'})
+const segments=computed(()=>visibleIntervals(intervals.value,day.value,expanded.value))
 const order=computed(()=>new Map(tree.value.routes.get(day.value)?.map((id,i)=>[id,i+1])))
 watch([day,segments],()=>{
  for(const lane of chart.value?.querySelectorAll('.taken') || []){
    const wrap=lane.closest('.branches')
+   if(lane.closest('.single'))continue
    const box=lane.getBoundingClientRect(),view=wrap.getBoundingClientRect()
    if(box.left<view.left || box.right>view.right)wrap.scrollLeft+=box.left-view.left+(box.width-view.width)/2
  }
@@ -112,9 +110,9 @@ function name(id){
  const node=tree.value.nodes.get(id)
  return node.name+(node.nth>1?' · 第'+node.nth+'次':'')
 }
-function numbered(id,active){
+function numbered(id,active,branch){
  const prefix=active && day.value?order.value.get(id)+'　':''
- return prefix+name(id)+(tree.value.nodes.get(id).positions>1?' ↕':'')
+ return prefix+name(id)+(branch && tree.value.nodes.get(id).positions>1?' ↕':'')
 }
 function caption(id,dates){
  const {days,calendar}=tree.value.nodes.get(id)
@@ -146,6 +144,21 @@ function inspectBranch(v,slot){
 .chart,.lane,.fork{display:flex;align-items:center;flex-direction:column}
 .chart{margin:12px auto;max-height:65vh;overflow:auto;background:#f8fafc;border:1px solid #dce7f3;border-radius:10px;padding:18px 8px}
 .chart>*{flex-shrink:0}
+.adjustment,.single{background:linear-gradient(#90acc7,#90acc7) center/2px 100% no-repeat}
+.tracking .adjustment,.tracking .single{background-image:linear-gradient(#1360bc,#1360bc)}
+.adjustment{width:100%;text-align:center;padding:5px 0}
+.chart{container-type:inline-size}
+@container (min-width:680px){
+ .adjustment:not(.automatic){height:30px;position:relative;padding:0;z-index:1}
+ .adjustment:not(.automatic) button{position:absolute;left:calc(50% + 130px);top:1px;white-space:nowrap}
+ .adjustment:not(.automatic)::before{content:"";position:absolute;top:15px;left:50%;width:130px;border-top:1px dashed #d99b41}
+}
+.adjustment button{background:#fff8eb;border:1px solid #efcc96;color:#935009;border-radius:15px;padding:4px 12px}
+.adjustment button:disabled{background:#e0edff;color:#174b94;border-color:#9bbce6;cursor:default}
+.single .lane{background:none}
+.single .lanes{padding:8px 0}
+.single .branches{overflow:visible}
+.pattern .lane .count{max-width:95%}
 .pattern .node{min-width:176px;max-width:250px;white-space:normal;overflow-wrap:anywhere;padding:8px 14px}
 .node small{display:block;margin-top:3px}
 .pattern .anchor{background:#e5effe;border-color:#8fb8ef}
