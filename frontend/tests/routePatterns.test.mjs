@@ -68,7 +68,7 @@ test('辅助作业按日期穿插，不改变收运主干、异常日和顺序�
  assert.equal(sequence(days[0]),'CDK')
  assert.equal(sequence(days[1]),'BKDFCW')
  assert.equal(sequence(days[2]),'KSC')
- for(const d of t.matched){
+ for(const d of t.days){
    assert.deepEqual(t.segments.flatMap(s=>s.anchor?[s.anchor]:s.variants.find(v=>v.days.includes(d)).ids),t.routes.get(d))
  }
 })
@@ -80,4 +80,27 @@ test('分趟保留卸料、洗车，只有辅助作业的日期不纳入',()=>{
    assert.equal(t.days.length,28)
    assert.equal(t.routes.get(days[1]).map(id=>t.nodes.get(id).name).join(''),trip===1?'KDD':'CW')
  }
+})
+
+test('前移、跨趟后移和缺站在同一棵树中逐日还原，区别真正的重复到访',()=>{
+ const routes=['DABCE','ABCD','ACBDE','ABDCDE','DCE','ABCE']
+ const visits=rows(i=>routes[i]||'ABCDE')
+ const tree=routePattern(visits,days,{car:'甲',minSupport:.7})
+ assert.deepEqual(tree.trunk.map(id=>tree.nodes.get(id).name),[...'ABCDE'])
+ const id=tree.trunk[3]
+ assert.equal(tree.nodes.get(id).positions>1,true)
+ assert.ok(tree.segments[0].variants.some(v=>v.ids.includes(id)&&v.days.includes(days[0])))
+ const skip=tree.segments.find(s=>s.slot===id).variants.find(v=>!v.ids.length)
+ assert.ok(skip.days.includes(days[0]) && skip.days.includes(days[5]))
+ for(const [i,d] of days.entries()){
+   const ids=tree.segments.flatMap(s=>{
+     if(s.anchor)return [s.anchor]
+     const matches=s.variants.filter(v=>v.days.includes(d))
+     assert.equal(matches.length,1)
+     return matches[0].ids
+   })
+   assert.deepEqual(ids,tree.routes.get(d))
+   assert.equal(ids.map(id=>tree.nodes.get(id).name).join(''),routes[i]||'ABCDE')
+ }
+ assert.equal(tree.nodes.get(tree.routes.get(days[3])[4]).nth,2)
 })
