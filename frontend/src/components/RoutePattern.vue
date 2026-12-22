@@ -6,11 +6,17 @@
    <select v-model="trip" aria-label="经验趟次"><option :value="0">全天</option><option v-for="t in trips" :key="t" :value="t">第 {{t}} 趟</option></select>
    <label>主干覆盖 <select v-model="support"><option v-for="n in [70,80,90,100]" :value="n" :key="n">{{n}}%</option></select></label>
    <label>分支至少 <select v-model="minimum"><option v-for="n in [1,2,3,5]" :key="n" :value="n">{{n}} 天</option></select></label>
+   <label v-if="!linear"><input type="checkbox" v-model="showFacilities"/> 显示辅助作业点</label>
    <label><input type="checkbox" v-model="linear"/> 原平均顺序</label>
   </div>
   <template v-if="linear"><p>原平均顺序按车辆全天的岗位访问计算，不区分趟次和停车位置。</p><slot :car="car"/></template>
   <template v-else>
-   <p>{{tree.days.length}} 个有收运记录的作业日，{{tree.variantCount}} 种完整顺序。{{tree.trunk.length}} 个主干节点覆盖 {{tree.matched.size}} 天。{{trip?'分趟统计排除未识别卸料的日期。':''}}只统计收运点，分支保留原始日期，不同区间不可随意拼接。</p>
+   <p>{{tree.days.length}} 个有收运记录的作业日，{{tree.variantCount}} 种收运顺序。{{tree.trunk.length}} 个主干节点覆盖 {{tree.matched.size}} 天。{{trip?'分趟统计排除未识别卸料的日期。':''}}主干和顺序种数只统计收运点。</p>
+   <div v-if="showFacilities" class="legend">
+    <span class="collect">收运点</span>
+    <span v-for="(label,type) in facilityLabels" :key="type" :class="type">{{label}}</span>
+    <small>辅助作业点按实际到访顺序显示，点击日期查看当天记录。</small>
+   </div>
    <div class="dates">
     <button :class="{active:!day}" @click="day=''">全部日期</button>
     <button v-for="d in days" :key="d" :title="d+' '+(tree.exceptions.includes(d)?'主干外顺序':'')" :disabled="!tree.routes.has(d)" :class="{active:d===day,exception:tree.exceptions.includes(d)}" @click="toggle(d)">{{d.slice(5)}}</button>
@@ -18,7 +24,9 @@
    <div v-if="day" class="actual">
     <b>{{day}} · {{tree.matched.has(day)?'实际顺序':'主干外顺序'}}</b>
     <button @click="emit('openDay',day,car,detail)">查看当天地图</button>
-    <div>{{tree.routes.get(day)?.map(name).join(' → ')}}</div>
+    <div class="sequence"><template v-for="(id,i) in tree.routes.get(day)" :key="id">
+     <span v-if="i">→</span><b :class="kind(id)">{{name(id)}}</b>
+    </template></div>
    </div>
    <p v-else>点日期高亮当天路线，橙色日期表示主干有缺站或顺序变化。点节点或分支可查看出现日期。</p>
    <div v-if="picked" class="inspect">
@@ -33,12 +41,12 @@
    <div class="chart" v-if="tree.days.length">
     <div v-if="day && !tree.matched.has(day)" class="lane">
      <template v-for="(id,i) in tree.routes.get(day)" :key="id">
-      <i v-if="i" class="arrow"></i><button class="node lit" @click="inspect(id)">{{i+1}}　{{name(id)}}</button>
+      <i v-if="i" class="arrow"></i><button class="node lit" :class="kind(id)" @click="inspect(id)">{{i+1}}　{{name(id)}}</button>
      </template>
     </div>
     <template v-else v-for="(s,i) in segments" :key="i">
      <i v-if="i && s.anchor && segments[i-1].anchor" class="arrow"></i>
-     <button v-if="s.anchor" class="node anchor" :class="{lit:day}" @click="inspect(s.anchor)">
+     <button v-if="s.anchor" class="node anchor" :class="[kind(s.anchor),{lit:day}]" @click="inspect(s.anchor)">
       <b>{{name(s.anchor)}}</b><small>{{caption(s.anchor)}}</small>
      </button>
      <div v-else class="fork">
@@ -48,10 +56,10 @@
        </svg>
        <div class="lanes">
         <div v-for="(v,j) in s.visible" :key="j" class="lane" :class="{muted:day && !v.days.includes(day)}">
-         <button class="count" :class="{lit:day && v.days.includes(day)}" @click="inspectBranch(v)">{{v.ids.length?'经此分支':'直接通过'}} {{v.days.length}} 天</button>
+         <button class="count" :class="{lit:day && v.days.includes(day)}" @click="inspectBranch(v)">{{v.ids.length?'经此分支':'无中间记录'}} {{v.days.length}} 天</button>
          <template v-for="(id,n) in v.ids" :key="id">
           <i v-if="n" class="arrow"></i>
-          <button class="node" :class="{lit:day && v.days.includes(day)}" @click="inspect(id)"><b>{{name(id)}}</b><small>{{caption(id)}}</small></button>
+          <button class="node" :class="[kind(id),{lit:day && v.days.includes(day)}]" @click="inspect(id)"><b>{{name(id)}}</b><small>{{caption(id)}}</small></button>
          </template>
         </div>
        </div>
@@ -69,14 +77,15 @@
 </template>
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {routePattern,calendarNote} from '../routePatterns.js'
+import {routePattern,calendarNote,facilityLabels} from '../routePatterns.js'
 const props=defineProps({stats:Object,cars:Array,days:Array})
 const emit=defineEmits(['openDay','edit'])
 const car=ref(props.cars[0]),trip=ref(0),detail=ref(false),support=ref(80),minimum=ref(2)
+const showFacilities=ref(true)
 const linear=ref(false),day=ref(''),picked=ref(null),expanded=ref([])
 const trips=computed(()=>[...new Set(props.stats.visits.filter(v=>v.car===car.value && v.tripKnown && props.days.includes(v.day)).map(v=>v.trip))].sort((a,b)=>a-b))
 const tree=computed(()=>routePattern(detail.value?props.stats.steps:props.stats.visits,props.days,
- {car:car.value,trip:trip.value,detail:detail.value,minSupport:support.value/100}))
+ {showFacilities:showFacilities.value,car:car.value,trip:trip.value,detail:detail.value,minSupport:support.value/100}))
 watch(car,()=>{trip.value=0})
 watch(tree,t=>{
  picked.value=null;expanded.value=[]
@@ -91,6 +100,7 @@ const segments=computed(()=>tree.value.segments.map((s,i)=>{
 function toggle(d){day.value=day.value===d?'':d}
 function expand(i){expanded.value=expanded.value.includes(i)?expanded.value.filter(n=>n!==i):[...expanded.value,i]}
 const curve=(j,n)=>'M50 0 C50 14 '+(j+.5)*100/n+' 10 '+(j+.5)*100/n+' 24'
+const kind=id=>tree.value.nodes.get(id).type
 function name(id){
  const node=tree.value.nodes.get(id)
  return node.name+(node.nth>1?' · 第'+node.nth+'次':'')
@@ -103,7 +113,7 @@ function inspect(id){
  const node=tree.value.nodes.get(id)
  picked.value={id,title:name(id),days:node.days,note:calendarNote(node.calendar)}
 }
-function inspectBranch(v){picked.value={title:v.ids.map(name).join(' → ')||'直接通过',days:v.days}}
+function inspectBranch(v){picked.value={title:v.ids.map(name).join(' → ')||'无中间记录',days:v.days}}
 </script>
 <style scoped>
 .pattern{margin-top:12px;min-width:0}
@@ -133,4 +143,15 @@ path.chosen{stroke:#1360bc;stroke-width:3}
 .muted{opacity:.42}
 .arrow{height:18px;width:2px;background:#90acc7;position:relative;display:block}
 .arrow:after{content:"";position:absolute;bottom:0;left:-3px;border:4px solid transparent;border-top-color:#90acc7;border-bottom:0}
+.legend,.sequence{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0}
+.legend span,.sequence b{padding:2px 7px;border-radius:5px;font-size:12px}
+.collect{--ink:#154d96;--tint:#e5effe}
+.disposal{--ink:#a33b0a;--tint:#ffedd5}
+.station{--ink:#993263;--tint:#fce7f3}
+.fuel{--ink:#7034ac;--tint:#f3e8ff}
+.wash{--ink:#006b60;--tint:#ccfbf1}
+.base{--ink:#465569;--tint:#e2e8f0}
+.legend span,.sequence b,.pattern button.node:not(.collect){color:var(--ink);background:var(--tint);border:1px solid var(--ink)}
+.pattern button.node.lit:not(.collect){background:var(--ink);color:white}
+.pattern button.node:hover{box-shadow:0 0 0 2px var(--ink)}
 </style>

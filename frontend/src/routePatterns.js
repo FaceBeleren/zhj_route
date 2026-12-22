@@ -53,7 +53,7 @@ function encode(rows,detail,nodes){
     const nth=(seen.get(key)||0)+1
     seen.set(key,nth)
     const id=JSON.stringify([key,nth])
-    if(!nodes.has(id))nodes.set(id,{id,key:v.key,location:v.location,name:v.name,nth,days:[],counts:{},ranks:[]})
+    if(!nodes.has(id))nodes.set(id,{id,key:v.key,location:v.location,type:v.type,name:v.name,nth,days:[],counts:{},ranks:[]})
     const node=nodes.get(id)
     node.days.push(v.day)
     node.counts[v.day]=1
@@ -62,28 +62,34 @@ function encode(rows,detail,nodes){
   })
 }
 
+export const facilityLabels={disposal:'处理厂',station:'中转站',fuel:'加油站',wash:'清洗点',base:'车队 / 停车场'}
+
 // 先固定高覆盖率的节点，只在顺序一致的记录中统计共同区间。
 // 避免一条偏离路线在每个区间都生成新的虚假组合。
-export function routePattern(visits,validDays,{car,trip=0,detail=false,minSupport=.8}){
+export function routePattern(visits,validDays,{car,trip=0,detail=false,minSupport=.8,showFacilities=false}){
   const streams=new Map(validDays.map(d=>[d,[]]))
   for(const v of visits){
-    if(v.car!==car || v.type!=='collect' || !streams.has(v.day))continue
-    if(trip && (!v.tripKnown || v.trip!==trip))continue
+    if(v.car!==car || !streams.has(v.day))continue
+    if(v.type!=='collect' && !(showFacilities && facilityLabels[v.type]))continue
+    // tripKnown 只标在收运访问上，辅助点沿用所属趟次。
+    if(trip && (v.trip!==trip || (v.type==='collect' && !v.tripKnown)))continue
     streams.get(v.day).push(v)
   }
   const nodes=new Map(),paths=[]
   for(const [day,rows] of streams){
-    if(!rows.length)continue
+    if(!rows.some(v=>v.type==='collect'))continue
     rows.sort((a,b)=>a.order-b.order)
     const ids=encode(rows,detail,nodes)
-    paths.push({day,ids,indices:new Map(ids.map((id,i)=>[id,i]))})
+    // 主干和路线种数只比较收运点，展示分支保留中途停靠。
+    const collection=ids.filter(id=>nodes.get(id).type==='collect')
+    paths.push({day,ids,collection,indices:new Map(ids.map((id,i)=>[id,i]))})
   }
   const days=paths.map(p=>p.day)
   for(const node of nodes.values()){
     node.calendar=inferCalendar(days,node.counts)
     node.rank=node.ranks.reduce((a,b)=>a+b,0)/node.ranks.length
   }
-  const candidates=[...nodes.values()].filter(n=>n.days.length>=Math.max(2,days.length*minSupport))
+  const candidates=[...nodes.values()].filter(n=>n.type==='collect' && n.days.length>=Math.max(2,days.length*minSupport))
     .sort((a,b)=>b.days.length-a.days.length || a.rank-b.rank)
   const trunk=[]
   let matching=paths
@@ -118,5 +124,5 @@ export function routePattern(visits,validDays,{car,trip=0,detail=false,minSuppor
   }
   const matched=new Set(matching.map(p=>p.day))
   return {nodes,days,trunk,segments,matched,exceptions:days.filter(d=>!matched.has(d)),
-    routes:new Map(paths.map(p=>[p.day,p.ids])),variantCount:new Set(paths.map(p=>JSON.stringify(p.ids))).size}
+    routes:new Map(paths.map(p=>[p.day,p.ids])),variantCount:new Set(paths.map(p=>JSON.stringify(p.collection))).size}
 }

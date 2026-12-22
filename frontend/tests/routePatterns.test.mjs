@@ -56,3 +56,28 @@ test('同一岗位下不同停车位置按粒度区分，并排除无效日与�
  assert.equal(t.days.length,28)
  assert.equal(routePattern(visits,days,{car:'甲'}).variantCount,1)
 })
+
+test('辅助作业按日期穿插，不改变收运主干、异常日和顺序种数',()=>{
+ const types={F:'fuel',W:'wash',B:'base',D:'disposal',S:'station',X:'other'}
+ const visits=rows(i=>i===0?'CDK':i%2?'BKDFCWX':'KSC').map(v=>types[v.key]?{...v,type:types[v.key],tripKnown:undefined}:v)
+ const plain=routePattern(visits,days,{car:'甲'})
+ const t=routePattern(visits,days,{car:'甲',showFacilities:true})
+ for(const k of ['days','variantCount','trunk','exceptions'])assert.deepEqual(t[k],plain[k])
+ assert.deepEqual(t.exceptions,[days[0]])
+ const sequence=d=>t.routes.get(d).map(id=>t.nodes.get(id).name).join('')
+ assert.equal(sequence(days[0]),'CDK')
+ assert.equal(sequence(days[1]),'BKDFCW')
+ assert.equal(sequence(days[2]),'KSC')
+ for(const d of t.matched){
+   assert.deepEqual(t.segments.flatMap(s=>s.anchor?[s.anchor]:s.variants.find(v=>v.days.includes(d)).ids),t.routes.get(d))
+ }
+})
+test('分趟保留卸料、洗车，只有辅助作业的日期不纳入',()=>{
+ const visits=rows(i=>i?'KDDCW':'D').map(v=>({...v,trip:v.order>=3?2:1,
+   type:({D:'disposal',W:'wash'})[v.key]||'collect',tripKnown:['K','C'].includes(v.key)}))
+ for(const trip of [1,2]){
+   const t=routePattern(visits,days,{car:'甲',showFacilities:true,trip,detail:true})
+   assert.equal(t.days.length,28)
+   assert.equal(t.routes.get(days[1]).map(id=>t.nodes.get(id).name).join(''),trip===1?'KDD':'CW')
+ }
+})
