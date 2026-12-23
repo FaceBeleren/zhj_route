@@ -42,13 +42,15 @@
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
   <template v-if="plan">
+   <p v-if="!plan.version" class="warn">当前显示旧版计算结果。请重新优化，以便提前安排其他收运任务，减少等候。</p>
    <div class="metrics">
     <div>30 天经验顺序<b>{{km(plan.baseline.distance)}} km</b></div>
     <div>30 天优化顺序<b>{{km(plan.optimized.distance)}} km</b></div>
     <div>{{diff>=0?'减少':'增加'}}{{options.road?'道路':'直线'}}里程<b>{{km(Math.abs(diff))}} km</b></div>
+    <div>30 天等待（分）<b>{{Math.round(plan.baseline.wait/60)}} → {{Math.round(plan.optimized.wait/60)}}</b></div>
     <div>约束冲突（次）<b>{{plan.baseline.issues}} → {{plan.optimized.issues}}</b></div>
    </div>
-   <p>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠，未校验载重。</p>
+   <p><span v-if="plan.version">优先满足约束，再综合比较里程、行驶时间与等待时间。</span>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠，未校验载重。</p>
    <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
    <div class="tools">
     <button :class="{active:original}" @click="original=true">经验顺序</button>
@@ -62,10 +64,10 @@
    </div>
    <div v-if="day" class="daily">
     <strong>{{day.day}} · {{day.stops.filter(x=>x.index<draft.slots.length).length}} 次收运 · 经验 {{km(before.meters)}} km → 优化 {{km(after.meters)}} km</strong>
-    <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
+    <span v-if="day.stops.length">当日等待 {{Math.ceil(day.stops.reduce((n,x)=>n+(x.waiting||0),0)/60)}} 分 · 预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
     <span v-else>当天无收运任务</span>
    </div>
-   <p>蓝色为每日主线，绿色为按日插入，灰色为当天跳过。选择日期后按当日顺序编号（含卸料），显示预计到达时间。</p>
+   <p>蓝色为每日主线，绿色为按日插入，灰色为当天跳过。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
    <article v-for="(trip,index) in trips" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
      <span>{{trip.enabled.length}} 个任务 <template v-if="day">· 桶容量合计 {{trip.liters.toLocaleString()}} L{{trip.missing?'（部分未配置）':''}}</template>{{day&&trip.end?' · '+clock(trip.end.arrival)+' 卸料':''}}</span>
@@ -211,7 +213,7 @@ function focus(item){
  selected.value=i<0?'':String(i+1)
 }
 function download(){
- const rows=[['日期','口径','距离依据','趟次','当日顺序','位置','预计到达','累计公里','提示']]
+ const rows=[['日期','口径','距离依据','趟次','当日顺序','位置','预计开始作业','累计公里','提示']]
  for(const d of result.value.days){
   const head=[d.day,original.value?'经验':'优化',options.value.road?'百度道路':'直线试排']
   if(!d.stops.length){rows.push([...head,'','','无任务']);continue}

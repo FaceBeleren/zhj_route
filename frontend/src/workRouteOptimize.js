@@ -23,8 +23,8 @@ function prepare(draft,matrix){
  const edges=nodes.map(p=>nodes.map(q=>matrix[p.key]?.[q.key]))
  const rules=slots.map(s=>windows(s.rule))
  const base=slots.length,dump=base+1
- function evaluate(order,detail=false){
-  let distance=0,issues=0,preferences=0,wait=0
+ function evaluate(order,detail=false,waitingAt=null){
+  let distance=0,issues=0,preferences=0,wait=0,drive=0
   const days=[]
   for(const {i,dates} of patterns.values()){
    const count=dates.length
@@ -33,6 +33,7 @@ function prepare(draft,matrix){
     const e=edges[prev][to]
     if(!e)throw Error('缺少道路距离：'+nodes[prev].name+' → '+nodes[to].name)
     clock+=e.seconds
+    drive+=e.seconds*count
     meters+=e.meters
     prev=to
    }
@@ -55,7 +56,11 @@ function prepare(draft,matrix){
     leg(k)
     const waiting=r.wait(Math.floor(clock)%86400)
     if(waiting<0)issue('无可用准入时段')
-    else {clock+=waiting;wait+=waiting*count}
+    else {
+     if(waiting>0)waitingAt?.add(k)
+     clock+=waiting
+     wait+=waiting*count
+    }
     const arrival=clock
     clock+=s.minutes*60
     const last=slots[active[j+1]]?.trip!==trip
@@ -79,13 +84,15 @@ function prepare(draft,matrix){
    distance+=meters*count
    if(detail)for(const day of dates)days.push({day,meters,stops,problems,seconds:clock-draft.departure*60})
   }
-  return {distance,issues,wait,preferences,days:days.sort((a,b)=>a.day.localeCompare(b.day))}
+  return {distance,issues,wait,drive,preferences,days:days.sort((a,b)=>a.day.localeCompare(b.day))}
  }
  return evaluate
 }
 
-const better=(a,b)=>a.issues!==b.issues?a.issues<b.issues:
- a.distance+a.preferences*30+a.wait/4<b.distance+b.preferences*30+b.wait/4-.01
+// 同一组任务的服务时间固定。按 25 km/h 将行驶与等待的时间成本折算为米，
+ // 同时保留里程成本，避免用无效绕行替代等待。硬约束优先。
+const cost=s=>s.distance+(s.drive+s.wait)*25/3.6+s.preferences*30
+const better=(a,b)=>a.issues!==b.issues?a.issues<b.issues:cost(a)<cost(b)-.01
 function valid(order,slots){
  const seen=new Map()
  let trip=0
@@ -123,6 +130,23 @@ export function optimize(draft,matrix){
      if(j>i+2)test([...order.slice(0,i),...order.slice(i,j+1).reverse(),...order.slice(j+1)])
     }
    }
+   // 把等待位置后的连续一段提前，等价于整段后移尚未准入的小区。
+   // 两段内部顺序均不变，逐日验证所有时间窗、重复访问和趟内首末限制。
+   if(evaluate(order).wait>0){
+    const waitingAt=new Set()
+    evaluate(order,false,waitingAt)
+    for(let i=0;i<order.length;i++){
+     if(!waitingAt.has(order[i]))continue
+     let end=i+1
+     while(end<order.length&&slots[order[end]].trip===slots[order[i]].trip)end++
+     for(let mid=i+1;mid<end;mid++){
+      for(let j=mid+1;j<=end;j++){
+       if(mid===i+1&&j===mid+1)continue
+       test([...order.slice(0,i),...order.slice(mid,j),...order.slice(i,mid),...order.slice(j)])
+      }
+     }
+    }
+   }
    if(next===order)break
    order=next
   }
@@ -146,5 +170,5 @@ export function optimize(draft,matrix){
  order=improve(order,8)
  const optimized=evaluate(order,true)
  if(order.length!==original.length||new Set(order).size!==original.length)throw Error('优化前后任务不一致')
- return {original,order,baseline,optimized}
+ return {original,order,baseline,optimized,version:2}
 }
