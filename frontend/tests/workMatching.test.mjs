@@ -41,3 +41,14 @@ test('已匹配位置保留，只有剩余事件聚类，恢复不改原库',asy
  assert.equal(work.points[0].rules.trip,2)
  assert.equal(work.records.length,4)
 })
+
+test('滚动周期沿用历史归属与标黑，恢复后按新位置重判',async()=>{
+ const l={points:[{...point(1,0,'skip'),eventIds:['c']},{...point(2,.001),eventIds:['a']}]}
+ const original={...raw,events:[raw.events[0],raw.events[2]]}
+ const r=await matchWorkLibrary(original,l,[],[])
+ assert.equal(r.matching.skipped[0].eventId,'c')
+ assert.equal(r.events[0].hotspotId,'W002')
+ const back=await matchWorkLibrary(original,l,[],['c'])
+ assert.equal(back.matching.matched,2)
+ assert.equal(back.matching.skipped.length,0)
+})

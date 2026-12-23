@@ -24,9 +24,9 @@ export function classify(event,points,restored=false){
  hits.sort((a,b)=>a.distance-b.distance)
  black.sort((a,b)=>a.distance-b.distance)
  if(!hits.length)return black.length && !restored?{state:'skip',point:black[0].p,distance:black[0].distance}:{state:'none'}
- const pending=black.length>0 || hits[0].p.settings.type==='unknown' || (hits.length>1 && hits[1].distance-hits[0].distance<=5)
+ const pending=(!restored && black.length>0) || hits[0].p.settings.type==='unknown' || (hits.length>1 && hits[1].distance-hits[0].distance<=5)
  return {state:pending?'pending':'auto',point:hits[0].p,
-  conflict:black[0]?.p.settings.name,
+  conflict:restored?undefined:black[0]?.p.settings.name,
   candidates:hits.map(({p,distance})=>({key:'facility:work:'+p.id,name:p.settings.name,distance}))}
 }
 
@@ -50,10 +50,22 @@ export async function matchWorkLibrary(original,library,rules,restored,api){
  const keep=e=>!dates.has(parkingViewDay(e,params))&&!removed.has(e.eventId)
  const override=new Set(restored),buckets=new Map(),skipped=[],unmatched=[]
  let matched=0,pending=0,removedEventCount=0
+ // 滚动统计期中同一事件可能离旧中心较远。以库中唯一的原始归属优先，新增事件再按半径匹配。
+ const known=new Map()
+ for(const p of library.points){
+  if(!validPoint(p.settings)||['none','pending'].includes(p.settings.type))continue
+  for(const id of p.eventIds||[])known.set(id,known.has(id)?null:p)
+ }
  const primary=[]
  for(const e of original.events){
   if(!keep(e)){removedEventCount++;continue}
-  const decision=classify(e,library.points,override.has(e.eventId))
+  const previous=known.get(e.eventId),recover=override.has(e.eventId)
+  let decision
+  if(previous&&!recover){
+   const distance=meters(e,previous.settings)
+   decision=previous.settings.type==='skip'?{state:'skip',point:previous,distance}:
+    {state:'auto',point:previous,candidates:[{key:'facility:work:'+previous.id,name:previous.settings.name,distance}]}
+  }else decision=classify(e,library.points,recover)
   if(decision.state==='skip'){
    skipped.push({...e,code:code(decision.point),pointName:decision.point.settings.name,distance:decision.distance})
    continue
