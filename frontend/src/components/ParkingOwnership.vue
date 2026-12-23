@@ -3,7 +3,8 @@
   <div class="line">
    <strong>岗位蒙层 · 停车点归属</strong>
    <template v-if="result">
-    <select v-model="mode" aria-label="蒙层来源" @change="resetSelection">
+    <strong v-if="result.library">{{result.library.name}} · 作业点位库</strong>
+    <select v-else v-model="mode" aria-label="蒙层来源" @change="resetSelection">
      <option v-if="result.parameters.routeId" value="source">使用来源岗位</option>
      <option value="other">另选岗位</option><option value="off">关闭蒙层</option>
     </select>
@@ -20,8 +21,8 @@
     </template>
     <span v-if="loading">正在加载…</span>
     <template v-if="target">
-     <label>归属半径 <input type="number" min="1" max="5000" :value="target.radius" @change="changeNumber('radius',$event)" /> 米</label>
-     <label>距离差 ≤ <input type="number" min="0" max="5000" :value="target.gap" @change="changeNumber('gap',$event)" /> 米待确认</label>
+     <label v-if="!result.library">归属半径 <input type="number" min="1" max="5000" :value="target.radius" @change="changeNumber('radius',$event)" /> 米</label>
+     <label v-if="!result.library">距离差 ≤ <input type="number" min="0" max="5000" :value="target.gap" @change="changeNumber('gap',$event)" /> 米待确认</label>
      <button v-if="!active" class="primary" @click="emit('view','ownership')">查看归属地图</button>
     </template>
    </template>
@@ -42,7 +43,8 @@
     <button v-if="report" @click="showReport=!showReport">{{showReport?'收起':'查看'}}已存结论</button>
    </div>
    <p v-if="target && !target.rows.length" class="warn">没有加载到规划点，可改选岗位或新建分析点。</p>
-   <p v-if="target">P 热点和 U 低频点均参与。半径内按直线距离建议，前两名距离过近留待确认。修改半径自动重算，保留人工调整。仅凭距离无法确认同一小区。</p>
+   <p v-if="result?.library">W 为库内位置。Q 为候选距离差不超过 5 米、与标黑范围重叠或用途待确认的记录。P 和 U 为未匹配停车聚类，可手动归属。</p>
+   <p v-else-if="target">P 热点和 U 低频点均参与。半径内按直线距离建议，前两名距离过近留待确认。修改半径自动重算，保留人工调整。仅凭距离无法确认同一小区。</p>
    <p v-if="model?.review.length" class="warn">有 {{model.review.length}} 项调整无法匹配当前事件或点位，已暂停应用，请复核。<button @click="discard">清理失效调整</button></p>
   </template>
   <p v-else>可从本机打开已有草稿或结论。新分析完成后可另选跨公司岗位，独立于来源流水。</p>
@@ -139,6 +141,7 @@
      <div v-if="current" class="card">
       <div class="line"><strong>{{current.id}} · {{current.dayCount}} 天 / {{current.count}} 次</strong><button class="primary" @click="editGroups([current.id])">调整归属</button></div>
       <p>当前 {{states[current.state][0]}} {{model.byKey.get(current.parent)?.name}} · {{current.changed?'已调整分组':'原始分组'}}</p>
+      <p v-if="current.recommendation.conflict">同时命中标黑点 {{current.recommendation.conflict}}</p>
       <p>半径内候选 {{current.recommendation.candidates.length || '无'}}</p>
       <div class="candidates"><button v-for="c in current.recommendation.candidates" :key="c.key" @click="editGroups([current.id],c.key)">{{c.name}} · {{c.distance.toFixed(1)}} 米</button></div>
      </div>
@@ -190,6 +193,7 @@
  </section>
 </template>
 <script setup>
+import {libraryRows} from '../workMatching.js'
 import {computed,nextTick,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import {parkingViewDay} from '../parkingViews.js'
@@ -205,7 +209,7 @@ const mode=ref('source'),keyword=ref(''),company=ref(''),jobs=ref([]),job=ref(''
 const cache=ref({}),loading=ref(false),message=ref(''),name=ref(''),sourceKey=ref('')
 const choices=computed(()=>props.companies.filter(c=>(c.depName+' '+c.depCode).includes(keyword.value)))
 const source=computed(()=>props.result?.parameters)
-const targetId=computed(()=>mode.value==='source'?source.value?.routeId:mode.value==='other'?job.value:'')
+const targetId=computed(()=>props.result?.library?.route_id || (mode.value==='source'?source.value?.routeId:mode.value==='other'?job.value:''))
 const target=computed(()=>props.result && cache.value[targetId.value])
 const model=computed(()=>target.value?buildOwnership(props.result,target.value):null)
 const makeTarget=(id,name,rows)=>({id,name,unitId:id===source.value.routeId?source.value.unitId:company.value,rows,radius:100,gap:20,edits:blankEdits(),undo:[]})
@@ -250,12 +254,19 @@ watch(()=>props.result,r=>{
   if (r && report.value && !saving.value) {report.value=null;dirty.value=true;message.value="停车结果已变化，请重新生成结论。"}
   if (!r) {request++;loading.value=false;report.value=null;return}
   const {unitId,routeId,carCodes,startDate,endDate}=r.parameters
-  const key=JSON.stringify([unitId,routeId,[...carCodes].sort(),startDate,endDate])
+  const key=JSON.stringify([unitId,routeId,[...carCodes].sort(),startDate,endDate,...(r.library?[r.library.id]:[])])
   if (key!==sourceKey.value) {
     const previous=sourceKey.value
     dirty.value=false;sourceKey.value=key;cache.value={};clearCompany();keyword.value='';name.value=''
     mode.value=routeId?'source':'off'
     if (previous) message.value='来源或日期已变更，新批次未继承旧归属。'
+  }
+  if(r.library){
+    const l=r.library,id=l.route_id
+    mode.value='source'
+    if(cache.value[id]?.libraryId!==l.id)cache.value[id]={...makeTarget(id,l.name,libraryRows(l)),unitId:l.unit_id,libraryId:l.id}
+    else cache.value[id].rows=libraryRows(l)
+    return
   }
   if (routeId && !cache.value[routeId]) cache.value[routeId]=makeTarget(routeId,props.sourceName,props.sourcePoints)
   else if (routeId && props.sourcePoints.length) cache.value[routeId].rows=props.sourcePoints

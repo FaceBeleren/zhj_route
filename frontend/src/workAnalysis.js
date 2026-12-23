@@ -35,6 +35,12 @@ export function prepareWork(plan,frequencies=[]){
   const config=new Map(frequencies.map(r=>['facility:'+r.facilityId,r]))
   const points=summary.points.map(({key,name,latitude,longitude,added})=>{
     const row=rows.get(key), f=config.get(key)
+    if(row?.libraryPoint){
+      const p=row.libraryPoint,s=p.settings
+      return {key,name,latitude,longitude,added:p.added,type:s.type,libraryPointId:p.id,libraryParent:p.parent,
+        bins:s.capacity>0?[{liter:s.capacity,count:1}]:[],registered:p.registered,configured:p.configured,manual:p.manual,useConfig:p.useConfig,repeatVisits:p.repeatVisits,
+        registeredRules:p.registeredRules,rules:s.rules,minutes:s.minutes,schedule:s.schedule}
+    }
     const bins=buckets(row?.containerInfo)
     if(!bins.length && row?.estimatedVolumeLiter>0)bins.push({liter:+row.estimatedVolumeLiter,count:1})
     const configured=f?.frequencyPeriod>0 && f.frequencyCollectCount!=null && f.frequencyCollectCount>=0?
@@ -66,7 +72,7 @@ export function prepareWork(plan,frequencies=[]){
   // 查询首日的凌晨可能属于上一个未完整覆盖的班次。
   if(records.some(r=>r.day<params.startDate))days.unshift({day:dateAt(Date.parse(params.startDate)-dayMs),status:'夜班不完整'})
   return restoreRules({sourceId:summary.id,sourceName:summary.name,targetName:target.name,targetId:target.id,
-    targetUnitId:target.unitId,coverage,exclusions:source.exclusions,
+    libraryId:target.libraryId,targetUnitId:target.unitId,coverage,exclusions:source.exclusions,
     params,points,days,records,mergeMinutes:15,boundaries:{},name:summary.name},plan)
 }
 

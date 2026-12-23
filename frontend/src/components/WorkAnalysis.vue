@@ -417,7 +417,7 @@ async function open(id){
       let config=[]
       try{
         const q=new URLSearchParams({unitId,routeId,startDate:params.startDate,endDate:params.endDate})
-        config=await props.api('/api/flow-analysis/configured-points?'+q)
+        if(!source.task.result.library)config=await props.api('/api/flow-analysis/configured-points?'+q)
       }catch(e){error.value='岗位配置频次加载失败，仍可采用历史或手填频次。'+e.message}
       data=prepareWork(plan,config)
     }

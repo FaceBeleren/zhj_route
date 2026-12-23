@@ -79,7 +79,9 @@ export function buildOwnership(result, target) {
     const key=signature(rows), base=signature(buckets.get(id))
     const raw=original.get(id)
     const pos=raw && key===base ? {longitude:raw.longitude,latitude:raw.latitude} : center(rows)
-    const recommendation=suggest(pos,parents,radius,gap)
+    const recommendation=target.libraryId
+      ? raw?.libraryDecision || {state:'none',parent:'',candidates:[]}
+      : suggest(pos,parents,radius,gap)
     const choice=edits.groups[key]
     if (choice) matched.add(key)
     const g={id,key,base,...pos,...summarize(rows),events:rows,recommendation,

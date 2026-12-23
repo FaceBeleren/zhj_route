@@ -226,8 +226,11 @@ public class ParkingAnalysisService {
                 coverage.add(coverageRow); t.completed++; t.coverage=new ArrayList<>(coverage);
                 if(events.size()>50000) throw new IllegalArgumentException("停车事件超过50000条，请缩短查询范围");
             }
-            check(t); t.message="正在聚合停车点";
-            List<Map<String,Object>> groups=groupEvents(events,t.request);
+            check(t);
+            // 点位库模式先匹配合格停车，仅将未匹配部分提交给原有 replay 聚类。
+            boolean matchFirst=Boolean.TRUE.equals(t.request.get("matchFirst"));
+            t.message=matchFirst?"正在整理停车事件":"正在聚合停车点";
+            List<Map<String,Object>> groups=matchFirst?Collections.emptyList():groupEvents(events,t.request);
             check(t);
             long failed=coverage.stream().filter(r->"FAILED".equals(r.get("status"))).count();
             Map<String,Object> result=new LinkedHashMap<>();

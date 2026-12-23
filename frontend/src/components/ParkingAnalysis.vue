@@ -2,7 +2,7 @@
  <WorkAnalysis v-if="workId" :source-id="workId" :api="api" @back="workId=''" />
  <div v-show="!workId" class="parking-analysis">
   <section class="panel parking-filter">
-   <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || (!routeId && !companyOnly) || !selectedCars.length || !dateValid" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
+   <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || (!routeId && !companyOnly) || !selectedCars.length || !dateValid || (matchMode && !libraryId)" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
    <div class="parking-fields">
     <label><span>项目公司<ParameterHelp name="项目公司" text="先选择来源岗位所属的项目公司，可输入公司名称筛选。" /></span><input v-model="companyKeyword" :disabled="busy" placeholder="输入公司名称查找" @input="clearCompany" /><select v-model="unitId" :disabled="busy" @change="companyChanged"><option value="">请选择项目公司</option><option v-for="c in filteredCompanies" :key="c.id" :value="String(c.id)">{{c.depName}}</option></select></label>
     <label><span>来源岗位<ParameterHelp name="来源岗位" text="选择岗位后，将正式配置的班次起止时间自动带入每日时间，可手动修改或清空。车辆来自该岗位在所选日期范围内的真实执行流水。" /></span><select v-model="sourceChoice" :disabled="busy || !unitId || loading" @change="jobChanged"><option value="">请选择岗位</option><option value="company">不限定岗位 · 按公司流水选车</option><option v-for="j in jobs" :key="j.id" :value="String(j.id)">{{j.routeName}}{{j.frequencyName?' · '+j.frequencyName:''}}</option></select></label>
@@ -10,6 +10,15 @@
     <label><span>结束日期<ParameterHelp name="结束日期" text="查询结束日期，包含当天，不能晚于今天。当天尚未结束的岗位流水可能缺少有效收车时间。" /></span><input v-model="form.endDate" type="date" :max="today" :disabled="busy" @change="loadVehicles" /></label>
    </div>
    <p v-if="companyOnly" class="parking-note">按该公司所有岗位流水列车，默认不勾选。仅岗位执行时段取所选车在该公司各流水时段的并集。分析后可另选蒙层。</p>
+   <div class="parking-buttons">
+    <label><input type="checkbox" v-model="matchMode" :disabled="busy" @change="invalidate();loadLibraries()"> 匹配已有作业点位库</label>
+    <template v-if="matchMode">
+     <select aria-label="作业点位库" v-model="libraryId" :disabled="busy" @change="invalidate">
+      <option value="">选择点位库</option><option v-for="l in libraries" :value="l.id" :key="l.id">{{l.name}} · {{l.cars}} · {{l.date_start}} 至 {{l.date_end}}</option>
+     </select>
+     <small>{{libraryError || '按库内半径逐条匹配，标黑范围最多 15 米。仅剩余停车使用下方聚合半径、天数和次数门槛。'}}</small>
+    </template>
+   </div>
    <div class="parking-vehicles"><div><strong>执行车辆<ParameterHelp name="执行车辆" text="按所选公司、岗位和日期的真实流水列出执行车辆，支持单选、多选，默认全选；替班车有对应流水时也会列出。次数与天数统计只使用勾选车辆。" /></strong><span>根据来源和日期查询执行流水，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
    <div class="parking-fields parking-parameters">
     <label><span>最短停车（分钟）<ParameterHelp name="最短停车（分钟）" text="按岗位时段和每日时间截取后，停车片段达到该时长即计入。例如填 2 分钟，恰好 120 秒也计入。" /></span><input v-model.number="form.stopMinutes" type="number" min="1" max="120" step="1" :disabled="busy" @change="invalidate" /></label>
@@ -28,7 +37,7 @@
   <template v-if="result">
    <section class="parking-summary">
     <article><span>有效停车事件</span><strong>{{result.eventCount}}</strong></article>
-    <article><span>筛选后停车热点</span><strong>{{groups.length}}</strong></article>
+    <article><span>{{result.matching?'匹配、待确认及新热点':'筛选后停车热点'}}</span><strong>{{groups.length}}</strong></article>
     <article><span>查询成功 / 失败车辆日</span><strong>{{result.successfulVehicleDays}} / {{result.failedVehicleDays}}</strong></article>
     <article><span>{{viewMode==='ownership'?'归属分析位置数':viewMode==='hotspot'?'选中热点出现天数':'选中日期停车次数'}}</span><strong>{{viewMode==='ownership'?ownership?.model?.locations.length:viewMode==='hotspot'?(selected?.dayCount || '—'):(selectedDay?.count ?? '—')}}</strong></article>
    </section>
@@ -45,6 +54,18 @@
    </div>
    <p v-if="viewMode==='date' && !Array.isArray(result.events)" class="parking-error">此旧结果仅包含已达热点门槛的记录，重新分析后可查看当天全部停车。</p>
    <p v-if="viewMode==='date' && overnight" class="parking-note">夜班按班次开始日归类，凌晨记录归前一天；查询范围首尾可能只覆盖部分班次。</p>
+   <details v-if="result.matching" class="parking-note">
+    <summary style="cursor:pointer">{{result.library.name}} · 匹配 {{result.matching.matched}} 条 · 待确认 {{result.matching.pending}} 条 · 未匹配 {{result.matching.unmatched}} 条，形成 {{result.matching.newGroups}} 个热点 · 标黑排除 {{result.matching.skipped.length}} 条（展开恢复）</summary>
+    <p>恢复仅影响本次分析，记录会重新参与聚类。可在归属地图手动指定点位。</p>
+    <button v-if="result.matching.skipped.length" :disabled="recalculating" @click="applyExclusions(exclusionRules,[...result.matching.restored,...result.matching.skipped.map(e=>e.eventId)])">恢复全部标黑记录</button>
+    <button v-if="result.matching.restored.length" :disabled="recalculating" @click="applyExclusions(exclusionRules,[])">重新应用标黑规则（已恢复 {{result.matching.restored.length}} 条）</button>
+    <div style="max-height:220px;overflow:auto">
+     <div v-for="e in result.matching.skipped" :key="e.eventId">
+      <button :disabled="recalculating" @click="applyExclusions(exclusionRules,[...result.matching.restored,e.eventId])">恢复</button>
+      {{e.carCode}} · {{new Date(e.startTime+28800000).toISOString().slice(0,19).replace('T',' ')}} · {{e.code}} {{e.pointName}} · {{n(e.distance)}} 米
+     </div>
+    </div>
+   </details>
    <section v-if="exclusionRules.length || recalculating || exclusionError" class="parking-exclusions" aria-label="本次排除">
     <strong>本次排除</strong>
     <span v-if="recalculating" role="status">正在重新统计…</span>
@@ -68,7 +89,7 @@
      <template v-if="viewMode==='hotspot'">
       <p v-if="!groups.length" class="parking-note">当前条件下没有停车热点，可切换“按日期看”查看未达门槛的停车。</p>
       <div class="parking-table-scroll"><table><thead><tr><th>热点</th><th>天数</th><th>次数</th><th>中位时长</th><th>最大半径</th></tr></thead><tbody>
-       <tr v-for="g in groups" :key="g.id" :class="{selected:selectedId===g.id}" tabindex="0" @click="selectListHotspot(g.id)" @keydown.enter="selectListHotspot(g.id)"><td>{{g.id}} <span v-if="g.dispersed" title="组内有停车点超出聚合半径">⚠</span></td><td>{{g.dayCount}}</td><td>{{g.count}}</td><td>{{n(g.medianMinutes)}}分</td><td>{{n(g.maxRadiusMeters)}}米</td></tr>
+       <tr v-for="g in groups" :key="g.id" :class="{selected:selectedId===g.id}" tabindex="0" @click="selectListHotspot(g.id)" @keydown.enter="selectListHotspot(g.id)"><td>{{g.id}} {{g.libraryName}} <span v-if="g.dispersed" title="组内有停车点超出聚合半径">⚠</span></td><td>{{g.dayCount}}</td><td>{{g.count}}</td><td>{{n(g.medianMinutes)}}分</td><td>{{n(g.maxRadiusMeters)}}米</td></tr>
       </tbody></table></div>
      </template>
      <template v-else>
@@ -116,6 +137,18 @@
  </div>
 </template>
 <script setup>
+import {matchWorkLibrary} from '../workMatching.js'
+const matchMode=ref(false),libraryId=ref(''),libraries=ref([]),libraryError=ref('')
+async function loadLibraries(){
+ if(!matchMode.value)return
+ try{
+  const list=await props.api('/api/work-libraries')
+  if(busy.value)return
+  libraries.value=list
+  libraryError.value=list.length?'':'暂无作业点位库，请先从已保存的作业方案生成。'
+  if(!list.some(l=>l.id===libraryId.value))libraryId.value=list.length===1?list[0].id:''
+ }catch(e){libraryError.value=e.message}
+}
 import { computed, watch, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import WorkAnalysis from './WorkAnalysis.vue'
 import ParkingOwnership from './ParkingOwnership.vue'
@@ -157,6 +190,9 @@ function snapshot(){
   jobs:jobs.value,vehicles:vehicles.value,view:viewMode.value,date:selectedDate.value,selected:selectedId.value,showExcluded:showExcluded.value}
 }
 function restore(data){
+ const lib=data.task.result.library
+ matchMode.value=!!lib;libraryId.value=lib?.id||''
+ if(lib){libraries.value=[lib];loadLibraries()}
  suspended.value=null
  version++;loading.value=false;error.value='';planWarning.value='';companyKeyword.value='';resetExclusions()
  const params=data.task.result.parameters
@@ -221,7 +257,7 @@ function excludeHotspot(day){
   eventIds:events.map(event=>event.eventId)
  }])
 }
-async function applyExclusions(rules){
+async function applyExclusions(rules,restored=task.value?.result?.matching?.restored||[]){
  const source=task.value
  if(!source?.result || recalculating.value)return
  recalculating.value=true
@@ -230,7 +266,8 @@ async function applyExclusions(rules){
   const dates=rules.map(rule=>rule.date).filter(Boolean)
   const eventIds=[...new Set(rules.flatMap(rule=>rule.eventIds || []))]
   let updated
-  if(!source.taskId) updated=await replay(dates,eventIds)
+  if(source.result.library) updated=await matchWorkLibrary(baseline.value,source.result.library,rules,restored,props.api)
+  else if(!source.taskId) updated=await replay(dates,eventIds)
   else updated=await props.api('/api/parking-analysis/tasks/'+source.taskId+'/recalculate',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dates,eventIds})
   }).catch(e=>{if(e.message.includes('过期'))return replay(dates,eventIds);throw e})
@@ -351,15 +388,23 @@ async function start(){
  if(ownership.value?.dirty && !confirm('存在未保存调整。同车同期会按事件匹配，换车或换日期将开始新方案，是否继续？'))return
  resetExclusions();error.value='';task.value=null;viewMode.value='hotspot';selectedId.value='';selectedDate.value='';showExcluded.value=false;busy.value=true
  try{
-  const request={unitId:unitId.value,routeId:routeId.value,carCodes:[...selectedCars.value],...form}
+  const library=matchMode.value?await props.api('/api/work-libraries/'+libraryId.value):null
+  if(disposed)return
+  const request={unitId:unitId.value,routeId:routeId.value,carCodes:[...selectedCars.value],...form,matchFirst:!!library}
   let state=await props.api('/api/parking-analysis/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
-  task.value=state
+  if(!state.result)task.value=state
   while(!disposed && ['QUEUED','RUNNING'].includes(state.status)){
    await sleep();if(disposed)break
-   state=await props.api('/api/parking-analysis/tasks/'+state.taskId);task.value=state
+   state=await props.api('/api/parking-analysis/tasks/'+state.taskId);if(!state.result)task.value=state
   }
-  if(!disposed){if(state.result)suspended.value=null;baseline.value=state.result;selectedId.value=groups.value[0]?.id || '';selectedDate.value=(dateRows.value.find(d=>d.count>0)||dateRows.value[0])?.day || ''}
- }catch(e){if(!disposed)error.value=e.message}finally{busy.value=false}
+  if(disposed)return
+  baseline.value=state.result
+  if(library && state.result){
+   task.value={status:'RUNNING',message:'正在匹配作业点位库'}
+   state={...state,result:await matchWorkLibrary(state.result,library,[],[],props.api)}
+  }
+  if(!disposed){task.value=state;if(state.result)suspended.value=null;selectedId.value=groups.value[0]?.id || '';selectedDate.value=(dateRows.value.find(d=>d.count>0)||dateRows.value[0])?.day || ''}
+ }catch(e){if(!disposed){task.value=null;error.value=e.message}}finally{busy.value=false}
 }
 async function cancel(){if(!task.value?.taskId)return;try{task.value=await props.api('/api/parking-analysis/tasks/'+task.value.taskId+'/cancel',{method:'POST'})}catch(e){error.value=e.message}}
 function download(){ const blob=new Blob([JSON.stringify(result.value,null,2)],{type:'application/json'}), url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='停车点位分析-'+result.value.parameters.startDate+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000) }
