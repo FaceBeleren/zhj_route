@@ -5,8 +5,21 @@
     <p>沿用作业日历的频次和日期，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
-   <button v-else class="primary" @click="generate" :disabled="!!preview.error">{{options.road?'按百度道路优化':'直线试排'}}</button>
+   <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking">{{options.road?'按百度道路优化':'直线试排'}}</button>
   </header>
+  <div class="tools" v-if="work.libraryId">
+   <button :disabled="checking||running" @click="checkWindows">{{checking?'正在核对…':'核对点位库时间窗'}}</button>
+   <span v-if="notice" class="warn">{{notice}}</span>
+   <template v-if="changes.length">
+    <strong class="warn">{{changes.length}} 个位置的时间窗有更新，当前方案仍按旧值显示。</strong>
+    <button class="primary" :disabled="checking||running" @click="syncWindows">应用最新时间窗（{{chosen.length}}）</button>
+    <div class="changes">
+     <label v-for="c in changes" :key="c.local.key"><input v-model="chosen" type="checkbox" :value="c.local.key">
+      {{c.local.name}}　{{c.from}} → {{c.to}}</label>
+    </div>
+    <small>仅替换勾选位置在本方案中的时间设置，其他手动调整不变。应用后请重新计算。</small>
+   </template>
+  </div>
   <fieldset :disabled="running">
    <label>首日<input type="date" v-model="options.start"></label>
    <label>发车<input type="time" v-model="options.departure"></label>
@@ -76,7 +89,8 @@
  </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {windowChanges,applyWindows} from '../workWindowSync.js'
+import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import {buildDraft,defaults} from '../workRouteDraft.js'
 import {costs,pairs} from '../workRoadCosts.js'
@@ -97,6 +111,30 @@ const mainCount=computed(()=>draft.value.slots.filter(s=>s.daily).length)
 const signature=computed(()=>JSON.stringify(draft.value))
 const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
 const running=ref(false),progress=ref(''),error=ref(''),original=ref(false),date=ref(''),selected=ref('')
+const library=ref(null),checking=ref(false),notice=ref(''),chosen=ref([])
+const changes=computed(()=>windowChanges(props.work,library.value))
+let disposed=false
+async function checkWindows(){
+ if(!props.work.libraryId)return true
+ checking.value=true;notice.value=''
+ try{
+  const data=await props.api('/api/work-libraries/'+props.work.libraryId)
+  if(disposed||data.id!==props.work.libraryId)return false
+  library.value=data
+  chosen.value=changes.value.map(c=>c.local.key)
+  return !changes.value.length
+ }catch{
+  notice.value='未能核对点位库，当前使用本机时间窗。'
+  return false
+ }finally{checking.value=false}
+}
+function syncWindows(){
+ if(!chosen.value.length)return
+ applyWindows(changes.value.filter(c=>chosen.value.includes(c.local.key)))
+ chosen.value=[]
+ notice.value='时间窗已应用，请重新计算并保存作业方案。'
+}
+onMounted(checkWindows)
 let controller,worker
 function stop(){
  controller?.abort()
@@ -105,9 +143,13 @@ function stop(){
  controller=null
  running.value=false
 }
-onBeforeUnmount(stop)
+onBeforeUnmount(()=>{disposed=true;stop()})
 watch(signature,()=>{stop();date.value='';error.value=''})
 async function generate(){
+ if(!await checkWindows()){
+  if(disposed||!window.confirm('尚未采用点位库的最新时间窗。确定仍按本机方案计算吗？'))return
+ }
+ if(disposed||!draft.value)return
  stop()
  const request=new AbortController()
  const input=signature.value
@@ -185,6 +227,8 @@ function download(){
 }
 </script>
 <style scoped>
+.changes{display:grid;gap:6px;max-height:160px;overflow:auto;width:100%}
+.changes label{display:flex;align-items:center;gap:6px}
 .trip-plan{color:#244466;font-size:13px}
 header,fieldset,.days,.tools,.daily,.notes,.path{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
 header{justify-content:space-between}
