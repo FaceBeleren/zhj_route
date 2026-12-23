@@ -195,6 +195,7 @@ import { nearestGpsTrackSample } from '../flowGpsLayers.js'
 
 const props = defineProps({
   pointsOnly: { type: Boolean, default: false },
+  selectableMarkers: { type: Boolean, default: false },
   viewLink: { type: Object, default: null },
   changedPointColor: { type: String, default: '#8b5cf6' },
   optimizedColor: { type: String, default: '#1f6fca' },
@@ -670,7 +671,7 @@ function drawBaiduMap(BMap) {
     const appearance = markerAppearance(point, isOptimizedPoint ? point.routeColor || props.markerColor : '#dc2626')
     const marker = new BMap.Marker(new BMap.Point(point.longitude, point.latitude), { icon: markerIcon(BMap, appearance) })
     const semanticLabel = pointSemanticLabel(point)
-    if (props.pointsOnly) marker.addEventListener('click', () => emit('select-point', point))
+    if (props.pointsOnly || props.selectableMarkers) marker.addEventListener('click', () => emit('select-point', point))
     marker.setTitle(`${point.facilityName || String(point.facilityId || index + 1)}${semanticLabel ? `（${semanticLabel}）` : ''}${point.flowVisitTitle ? `；${point.flowVisitTitle}` : ''}${point.comparisonArrivalTime ? ` 到达${point.comparisonArrivalTime}` : ''}`)
     mapInstance.addOverlay(marker)
     if (labelsVisible.value) {

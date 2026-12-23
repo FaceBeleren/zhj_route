@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {buildDraft,defaults} from '../src/workRouteDraft.js'
-import {costs,pairs} from '../src/workRoadCosts.js'
+import {costs,pairs,dayRoads} from '../src/workRoadCosts.js'
 import {optimize} from '../src/workRouteOptimize.js'
 
 const loc=(key,x,type='collect')=>({key,name:key,longitude:118+x/1000,latitude:36,type,minutes:1,active:4,counts:{},
@@ -66,10 +66,13 @@ test('道路点对有方向，命中缓存不再请求，换坐标后不沿用�
  const cache=async()=>({read:async()=>records,save:async x=>records.set(x.id,x),close(){}})
  let calls=0
  const api=async(url,req)=>{
-  calls++
   const b=JSON.parse(req.body)
+  if(url.includes('cached'))return b.map(pair=>records.get(JSON.stringify(pair))||null)
+  calls++
   assert.equal(b.fromFacilityId,undefined)
-  return {pathSource:'BAIDU_ONLINE',distanceMeters:b.fromLongitude<b.toLongitude?100:150,durationSeconds:50}
+  const result={meters:b.fromLongitude<b.toLongitude?100:150,seconds:50}
+  records.set(req.body,result)
+  return result
  }
  const m=await costs(d,api,null,undefined,cache)
  assert.equal(m.A.B.meters,100)
@@ -78,7 +81,42 @@ test('道路点对有方向，命中缓存不再请求，换坐标后不沿用�
  await costs(d,api,null,undefined,cache)
  assert.equal(calls,n)
  d.base.longitude+=.001
- await assert.rejects(()=>costs(d,async()=>({pathSource:'DIRECT'}),null,undefined,cache),/未取得百度/)
+ await assert.rejects(()=>costs(d,(url,o)=>url.includes('cached')?api(url,o):{pathSource:'DIRECT'},null,undefined,cache),/未取得百度/)
+})
+test('旧成本不重复补算，查看当日只取缺失的折线，区分趟次',async()=>{
+ const {work,stats,options}=sample()
+ const d=buildDraft(work,stats,{...options,road:true})
+ const old=new Map()
+ for(const [a,b] of pairs(d))old.set('bd09-v1:'+a.longitude+','+a.latitude+'>'+b.longitude+','+b.latitude,{meters:120,seconds:30})
+ const cache=async()=>({read:async()=>old,close(){}})
+ const api=async(url,o)=>{
+  assert.equal(url,'/api/work-od/cached?geometry=false')
+  return JSON.parse(o.body).map(()=>null)
+ }
+ const m=await costs(d,api,null,undefined,cache)
+ assert.equal(m.A.B.meters,120)
+ const signal=new AbortController().signal
+ const path=[d.base,d.dump],stops=[{trip:1},{trip:2}]
+ let loaded=0
+ const data=await dayRoads([...path,d.base],stops,async(url,o)=>{
+  if(url.includes('cached'))return [{path},null]
+  loaded++
+  assert.equal(JSON.parse(o.body).fromPointId,d.dump.key)
+  return {path:path.slice().reverse()}
+ },signal)
+ assert.equal(loaded,1)
+ assert.deepEqual(data.lines.map(l=>l.trip),[1,2])
+ assert.deepEqual(data.lines[1].path,path.slice().reverse())
+ assert.equal(data.missing.length,0)
+})
+test('切换日期取消旧请求，缺段不会被当成直线',async()=>{
+ const markers=[loc('A',0),loc('B',1)],stops=[{trip:1}]
+ const control=new AbortController()
+ const result=await dayRoads(markers,stops,async url=>url.includes('cached')?[null]:{},control.signal)
+ assert.equal(result.lines.length,0)
+ assert.equal(result.missing.length,1)
+ control.abort()
+ await assert.rejects(()=>dayRoads(markers,stops,()=>assert.fail(),control.signal),/abort/i)
 })
 test('多车混合与无卸料点均明确提示',()=>{
  const {work,stats,options}=sample()

@@ -22,44 +22,84 @@ function cache(){
     const q=db.transaction('costs').objectStore('costs').getAll()
     q.onsuccess=()=>done(new Map(q.result.map(x=>[x.id,x])))
     q.onerror=()=>fail(q.error)
-   }),save:x=>new Promise((done,fail)=>{
-    const t=db.transaction('costs','readwrite')
-    t.objectStore('costs').put(x,x.id)
-    t.oncomplete=()=>done()
-    t.onabort=()=>fail(t.error)
    })})
   }
  })
 }
-// 不发送设施编号，避免占用正式岗位点的道路缓存。两个方向分别查询。
+const pairData=(a,b)=>({
+ fromPointId:a.key?.replace(/^facility:work:/,''),toPointId:b.key?.replace(/^facility:work:/,''),
+ fromLongitude:a.longitude,fromLatitude:a.latitude,toLongitude:b.longitude,toLatitude:b.latitude
+})
+const post=(api,endpoint,data,signal,geometry)=>api('/api/work-od/'+endpoint+'?geometry='+geometry,{
+ method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify(data)
+})
+async function lookup(edges,api,signal,geometry){
+ const found=new Map(),batch=geometry?40:400
+ for(let i=0;i<edges.length;i+=batch){
+  signal?.throwIfAborted()
+  const group=edges.slice(i,i+batch)
+  const rows=await post(api,'cached',group.map(([a,b])=>pairData(a,b)),signal,geometry)
+  if(!Array.isArray(rows)||rows.length!==group.length)throw Error('数据库道路缓存响应不完整')
+  rows.forEach((r,j)=>{if(r)found.set(edgeId(...group[j]),r)})
+ }
+ return found
+}
+const validCost=r=>Number.isFinite(r?.meters)&&r.meters>0&&Number.isFinite(r.seconds)&&r.seconds>0
+
+// 新点对由后端写入独立的道路表。浏览器旧版只有距离和耗时，缺图时按执行日补全。
 export async function costs(draft,api,signal,progress=()=>{},openCache=cache){
  const road=draft.options.road,all=pairs(draft),matrix={}
- const db=road?await openCache():null
- try{
-  const saved=db?await db.read():new Map()
-  let online=0,finished=0
-  for(const [a,b] of all){
-   signal?.throwIfAborted()
-   const id=edgeId(a,b)
-   const length=meters(a,b)
-   let cost={meters:length,seconds:length*3.6/draft.speed}
-   if(road&&length>0){
-    cost=saved.get(id)
-    if(!cost){
-     const r=await api('/api/route-map/preview',{method:'POST',headers:{'Content-Type':'application/json'},signal,
-      body:JSON.stringify({fromLongitude:a.longitude,fromLatitude:a.latitude,toLongitude:b.longitude,toLatitude:b.latitude})})
-     if(!r.pathSource?.startsWith('BAIDU')||!Number.isFinite(r.distanceMeters)||r.distanceMeters<=0||!Number.isFinite(r.durationSeconds)||r.durationSeconds<=0)
-      throw Error(a.name+' → '+b.name+' 未取得百度道路距离或耗时，已停止。已缓存的路段下次可复用。')
-     cost={id,meters:r.distanceMeters,seconds:r.durationSeconds}
-     saved.set(id,cost)
-     await db.save(cost)
-     online++
-    }
+ const saved=road?await lookup(all,api,signal,false):new Map()
+ let legacy=new Map()
+ if(road){
+  let db
+  try{db=await openCache();legacy=await db.read()}catch{ /* 禁用浏览器存储时仍可查库 */ }
+  finally{db?.close()}
+ }
+ let online=0,finished=0
+ for(const [a,b] of all){
+  signal?.throwIfAborted()
+  const id=edgeId(a,b),length=meters(a,b)
+  let cost={meters:length,seconds:length*3.6/draft.speed}
+  if(road&&length>0){
+   cost=saved.get(id)||legacy.get(id)
+   if(!validCost(cost)){
+    cost=await post(api,'resolve',pairData(a,b),signal,false)
+    if(!validCost(cost))throw Error(a.name+' → '+b.name+' 未取得百度道路距离或耗时，已停止。')
+    saved.set(id,cost)
+    online++
    }
-   matrix[a.key]??={}
-   matrix[a.key][b.key]=cost
-   progress(++finished,all.length,online)
   }
-  return matrix
- }finally{db?.close()}
+  matrix[a.key]??={}
+  matrix[a.key][b.key]={meters:cost.meters,seconds:cost.seconds}
+  progress(++finished,all.length,online)
+ }
+ return matrix
+}
+
+export async function dayRoads(markers,stops,api,signal,progress=()=>{}){
+ const edges=markers.slice(1).map((b,i)=>[markers[i],b,stops[i].trip,i]).filter(([a,b])=>coord(a)!==coord(b))
+ const found=await lookup(edges,api,signal,true)
+ const lines=[],missing=[]
+ let failures=0
+ for(const [a,b,trip,index] of edges){
+  signal.throwIfAborted()
+  const id=edgeId(a,b)
+  let r=found.get(id)
+  if(!r&&failures<3){
+   try{
+    r=await post(api,'resolve',pairData(a,b),signal,true)
+    signal.throwIfAborted()
+    found.set(id,r)
+    failures=0
+   }catch(e){
+    if(signal.aborted)throw e
+    failures++
+   }
+  }
+  if(!Array.isArray(r?.path)||r.path.length<2)missing.push(a.name+' → '+b.name)
+  else lines.push({trip,index,path:r.path,meters:r.meters})
+  progress(lines.length+missing.length,edges.length)
+ }
+ return {lines,missing}
 }

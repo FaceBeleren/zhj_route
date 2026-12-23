@@ -35,7 +35,7 @@
    <details v-if="draft.excluded.length||draft.warnings.length"><summary>未排入 {{draft.excluded.length}} 个位置 · {{draft.warnings.length}} 项提示</summary>
     <div class="notes"><span v-for="x in [...draft.excluded,...draft.warnings]" :key="x">{{x}}</span></div>
    </details>
-   <p v-if="options.road" class="warn">最多 {{pairCount}} 个有向点对。点击优化将调用百度并缓存到当前浏览器，可停止后续算。缺少道路结果时停止计算。</p>
+   <p v-if="options.road" class="warn">最多 {{pairCount}} 个有向点对。新道路和折线存入数据库，旧浏览器缓存仍可复用，缺少的折线按查看日期补算。缺少道路结果时停止计算。</p>
    <p v-else>直线距离仅用于试排。道路里程和道路耗时请切换到百度道路。</p>
   </template>
   <p v-if="running" role="status">{{progress}}</p>
@@ -83,7 +83,10 @@
    </article>
    <p v-if="!day">全周期包含交替点。选择日期后查看各趟的桶容量合计。</p>
    <p>末趟卸料后返回 {{draft.base.name}}。</p>
-   <div v-if="day?.stops.length">
+   <WorkRoadMap v-if="day?.stops.length && options.road" :key="date+'-'+original+'-'+renderVersion"
+    :markers="markers" :stops="day.stops" :api="api" :selected="selected" @select="selected=$event"
+    :label="original?'经验顺序':'优化顺序'"/>
+   <div v-else-if="day?.stops.length">
     <p>按当天访问顺序连线示意，线段不代表实际道路。{{selectedName}}</p>
     <ParkingMap sequence :groups="markers" :selected="selected" :links="links" @select="selected=$event" @clear-selection="selected=''"/>
    </div>
@@ -94,6 +97,8 @@
 import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
+import WorkRoadMap from './WorkRoadMap.vue'
+const renderVersion=ref(0)
 import {buildDraft,defaults} from '../workRouteDraft.js'
 import {costs,pairs} from '../workRoadCosts.js'
 
@@ -170,7 +175,7 @@ async function generate(){
    if(data.error)error.value=data.error
    else if(signature.value===input){
     emit('save-plan',{signature:input,options:snapshot.options,result:data.result})
-    original.value=false;date.value=''
+    renderVersion.value++;original.value=false;date.value=''
    }
    stop()
   }
