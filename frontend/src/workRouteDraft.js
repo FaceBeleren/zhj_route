@@ -9,6 +9,9 @@ const mode=(a,fallback)=>{
 }
 const time=t=>Math.floor((t+28800000)/60000)%1440
 const point=r=>({key:r.key,name:r.name,latitude:r.latitude,longitude:r.longitude,minutes:r.minutes??r.avgStop??0})
+export function previewTasks(rows,start,minDays){
+ return makeCalendar(rows.filter(r=>(r.schedule||r.active>=minDays)&&validPoint(r)),start)
+}
 export function defaults(work,stats){
  const most=types=>stats.rows.filter(r=>types.includes(r.type)&&validPoint(r)).sort((a,b)=>b.active-a.active)[0]?.key||''
  const first=new Map()
@@ -37,7 +40,7 @@ export function buildDraft(work,stats,options){
  const byKey=new Map(stats.rows.map(r=>[r.key,r]))
  const endpoints=[byKey.get(base),byKey.get(dump)]
  if(endpoints.some(x=>!x||!validPoint(x)))throw Error('请选择有坐标的车队和卸料点。')
- const calendar=makeCalendar(stats.rows,start)
+ const calendar=previewTasks(stats.rows,start,minDays)
  const slots=[]
  for(const r of stats.rows){
   if(r.type==='unknown'){excluded.push(r.name+' · 用途待确认');continue}

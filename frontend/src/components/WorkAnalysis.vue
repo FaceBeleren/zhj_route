@@ -38,8 +38,7 @@
    </div>
    <section class="panel">
     <nav class="bar"><button v-for="t in (work.libraryId?tabs:tabs.slice(0,5))" :key="t" :class="{active:tab===t}" @click="tab=t">{{t}}</button></nav>
-    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
-    <WorkSchedule v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api"/>
+    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
     <template v-if="tab===tabs[0]">
      <div class="bar"><p class="stretch">点击点位查看平分明细。总桶容量由有效停车位置平分，标黑位置不参与。默认每处每日计一次，可按点位启用重复计量，按近满清空估算。</p>
       <input placeholder="搜索点位" v-model.trim="keyword" />
@@ -99,15 +98,22 @@
     <template v-if="tab===tabs[2]">
      <div class="bar toolbar">
       <select v-model="matrixDetail" aria-label="频次粒度"><option :value="false">岗位点</option><option :value="true">实际停车位置</option></select>
+      <template v-if="planning">
+       <input v-model.trim="frequencySearch" placeholder="查找收运位置">
+       <label><input type="checkbox" v-model="unconfirmed"> 仅未确认</label>
+       <button v-if="suggested.length" @click="confirmHistory">确认全部历史建议（{{suggested.length}}）</button>
+      </template>
       <p>数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
      </div>
      <div class="scroll">
-      <table class="matrix"><thead><tr><th>收运点</th><th>到访规律</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
+      <table class="matrix"><thead><tr><th>收运点</th><th>到访规律</th><th v-if="planning">规划频次（点击调整）</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
        <th v-for="d in work.days" :key="d.day" :title="d.day+' '+d.status">{{d.day.slice(5)}}<br/>{{week(d.day)}}</th>
       </tr></thead>
       <tbody><tr v-for="r in matrixRows" :key="JSON.stringify([r.key,r.location])">
        <td><button class="link" @click="r.location?editPosition(r):edit(r)">{{r.location?r.parentName+' · '+r.location+' '+r.name:r.name}}</button></td>
-       <td :title="calendarNote(r.calendar)">{{r.calendar?.label || r.pattern}} <small v-if="deviations(r)" class="warn">偏差 {{deviations(r)}} 天</small></td><td>{{r.active}} / {{r.count}}</td><td>{{num(r.meanGap)}} / {{num(r.medianGap)}} / {{num(r.longest)}}</td>
+       <td :title="calendarNote(r.calendar)">{{r.calendar?.label || r.pattern}} <small v-if="deviations(r)" class="warn">偏差 {{deviations(r)}} 天</small></td>
+       <td v-if="planning"><WorkFrequencyCell :r="r" :api="api" :work="work"/></td>
+       <td>{{r.active}} / {{r.count}}</td><td>{{num(r.meanGap)}} / {{num(r.medianGap)}} / {{num(r.longest)}}</td>
        <td v-for="(d,i) in work.days" :key="d.day"><button :title="d.day+' '+(d.status || deviation(r,d.day))" :class="[deviation(r,d.day)?'different':'',d.status?'na':r.counts[d.day]>1?'many':r.counts[d.day]?'one':'']" @click="openDay(i,r)">{{d.status?'—':r.counts[d.day]||'·'}}</button></td>
       </tr></tbody></table>
      </div>
@@ -215,7 +221,8 @@
 </template>
 <script setup>
 import WorkTripPlan from './WorkTripPlan.vue'
-import WorkSchedule from './WorkSchedule.vue'
+import WorkFrequencyCell from './WorkFrequencyCell.vue'
+import {historical,validSchedule} from '../workSchedule.js'
 import {computed,ref,watch,onMounted,nextTick} from 'vue'
 import {readPlan,listWork,saveWork,readWork} from '../parkingLibrary.js'
 import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
@@ -230,7 +237,7 @@ import ParkingMap from './ParkingMap.vue'
 const librarySource=ref(null)
 const props=defineProps({sourceId:String,api:Function})
 const emit=defineEmits(['back'])
-const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','作业日历','分趟优化']
+const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','分趟优化']
 const tab=ref(tabs[0]),work=ref(null),page=ref(),busy=ref(false),error=ref(''),message=ref('')
 const version=ref(''),versions=ref([]),dirty=ref(false),keyword=ref(''),missingOnly=ref(false)
 const dayIndex=ref(0),car=ref(''),selected=ref(''),map=ref()
@@ -324,7 +331,16 @@ async function toggleGps(){
 }
 const positionSearch=ref(''),focused=ref(null),positionDraft=ref(null),positionDialog=ref()
 const allPositions=computed(()=>stats.value.rows.flatMap(r=>r.locations.map(l=>({...l,key:r.key,parentName:r.name}))))
-const matrixRows=computed(()=>matrixDetail.value?allPositions.value:stats.value.rows.filter(r=>r.type==='collect'))
+const frequencySearch=ref(''),unconfirmed=ref(false)
+const planning=computed(()=>!!work.value.libraryId&&!matrixDetail.value)
+const collections=computed(()=>stats.value.rows.filter(r=>r.type==='collect'))
+const matrixRows=computed(()=>matrixDetail.value?allPositions.value:collections.value.filter(r=>
+ !planning.value||(r.name.includes(frequencySearch.value)&&(!unconfirmed.value||!r.schedule))))
+const suggested=computed(()=>collections.value.filter(r=>!r.schedule&&!r.manual&&!r.useConfig&&validSchedule(historical(r))))
+function confirmHistory(){
+ const points=new Map(work.value.points.map(p=>[p.key,p]))
+ for(const r of suggested.value)points.get(r.key).schedule=historical(r)
+}
 const positions=computed(()=>allPositions.value
  .filter(l=>(l.parentName+l.location+l.name).toLowerCase().includes(positionSearch.value.toLowerCase())))
 const history=computed(()=>stats.value.steps.filter(v=>v.key===focused.value.key && v.location===focused.value.location && v.estimate!==undefined))

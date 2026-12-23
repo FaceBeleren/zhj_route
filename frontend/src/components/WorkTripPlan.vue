@@ -2,7 +2,7 @@
  <section class="trip-plan">
   <header>
    <div><h3>按趟优化 · {{work.params.carCodes.join('、')}}</h3>
-    <p>沿用作业日历的频次和日期，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
+    <p>按「到访频次」中的规划频次排任务，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
    <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking">{{options.road?'按百度道路优化':'直线试排'}}</button>
@@ -29,6 +29,18 @@
    <label v-if="!options.road">试排速度 km/h<input type="number" min="1" v-model.number="options.speed"></label>
    <label>至少出现（天）<input type="number" min="1" v-model.number="options.minDays"></label>
   </fieldset>
+  <details v-if="!actual&&options.start&&options.minDays>0" class="preview">
+   <summary>查看未来 30 天任务</summary>
+   <div class="days">
+    <button v-for="d in calendar" :key="d.day" :class="{active:d===taskDay}" @click="date=d.day">
+     {{d.day.slice(5)}} 周{{weekNames[d.week]}} · {{d.count}} 次
+    </button>
+   </div>
+   <template v-if="taskDay">
+    <p>{{taskDay.day}} · {{taskDay.tasks.length}} 个位置 · {{taskDay.count}} 次 · 桶容量合计 {{Math.round(taskDay.volume).toLocaleString()}} L · 作业约 {{Math.round(taskDay.minutes)}} 分钟（不含行驶）{{taskDay.missing?' · 部分资料缺失，仅合计已知值':''}}</p>
+    <div class="notes"><span v-for="t in taskDay.tasks" :key="t.key">{{t.name}} × {{t.count}}</span></div>
+   </template>
+  </details>
   <p v-if="preview.error" class="warn">{{preview.error}}</p>
   <template v-else>
    <p>{{mainCount}} 个每日任务 · {{draft.slots.length-mainCount}} 个按日插入任务 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。已确认的频次不受天数门槛限制。</p>
@@ -144,7 +156,8 @@ import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
 const renderVersion=ref(0)
-import {buildDraft,defaults} from '../workRouteDraft.js'
+import {weekNames} from '../workSchedule.js'
+import {buildDraft,defaults,previewTasks} from '../workRouteDraft.js'
 import {costs,pairs} from '../workRoadCosts.js'
 
 const props=defineProps({work:Object,stats:Object,api:Function})
@@ -172,6 +185,8 @@ const mainCount=computed(()=>draft.value.slots.filter(s=>s.daily).length)
 const signature=computed(()=>JSON.stringify(draft.value))
 const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
 const running=ref(false),progress=ref(''),error=ref(''),original=ref(false),date=ref(''),selected=ref('')
+const calendar=computed(()=>previewTasks(props.stats.rows,options.value.start,options.value.minDays))
+const taskDay=computed(()=>calendar.value.find(d=>d.day===date.value)||calendar.value[0])
 const library=ref(null),checking=ref(false),notice=ref(''),chosen=ref([])
 const changes=computed(()=>windowChanges(props.work,library.value))
 let disposed=false
@@ -288,6 +303,8 @@ function download(){
 }
 </script>
 <style scoped>
+.preview summary{color:#185ebc}
+.preview .notes span{background:#edf4fc;padding:5px;border-radius:4px}
 .changes{display:grid;gap:6px;max-height:160px;overflow:auto;width:100%}
 .changes label{display:flex;align-items:center;gap:6px}
 .trip-plan{color:#244466;font-size:13px}

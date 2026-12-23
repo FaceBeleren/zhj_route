@@ -1,3 +1,4 @@
+import {previewTasks} from '../src/workRouteDraft.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {historical,registered,makeCalendar,validSchedule,suggestion} from '../src/workSchedule.js'
@@ -32,4 +33,13 @@ test('人工确认优先，含糊登记频次、未知相位、非收运均不�
  assert.equal(tasks[1].count,2)
  assert.equal(tasks[1].minutes,8)
  assert.equal(tasks[1].tasks[0].confirmed,true)
+})
+
+test('每日任务预览遵守最少出现天数，保留确认的低频位置，排除缺坐标的位置',()=>{
+ const base={...row('A',()=>true),active:1,longitude:118,latitude:36}
+ const manual={...base,key:'B',schedule:{mode:'weekly',weekdays:[2],count:2}}
+ const tasks=previewTasks([base,manual,{...manual,key:'C',latitude:null}],'2026-12-01',3)
+ assert.deepEqual(tasks[0].tasks.map(t=>t.key),['B'])
+ assert.equal(tasks[0].count,2)
+ assert.equal(tasks[1].count,0)
 })
