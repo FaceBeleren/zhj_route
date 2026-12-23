@@ -41,7 +41,7 @@
   <p v-if="running" role="status">{{progress}}</p>
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
-  <template v-if="plan">
+  <template v-if="plan&&!actual">
    <p v-if="!plan.version" class="warn">当前显示旧版计算结果。请重新优化，以便提前安排其他收运任务，减少等候。</p>
    <div class="metrics">
     <div>30 天经验顺序<b>{{km(plan.baseline.distance)}} km</b></div>
@@ -52,12 +52,57 @@
    </div>
    <p><span v-if="plan.version">优先满足约束，再综合比较里程、行驶时间与等待时间。</span>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠，未校验载重。</p>
    <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
-   <div class="tools">
-    <button :class="{active:original}" @click="original=true">经验顺序</button>
-    <button :class="{active:!original}" @click="original=false">优化顺序</button>
+  </template>
+  <div class="tools">
+   <button :disabled="!plan" :class="{active:!actual&&original}" @click="actual=false;original=true">经验顺序</button>
+   <button :class="{active:actual}" @click="actual=true">实际顺序</button>
+   <button :disabled="!plan" :class="{active:!actual&&!original}" @click="actual=false;original=false">优化顺序</button>
+   <template v-if="plan&&!actual">
     <button @click="download">导出 30 天顺序 CSV</button>
     <small>点击页面上方“保存作业方案”可保留本次结果。</small>
+   </template>
+  </div>
+  <template v-if="actual">
+   <div class="tools">
+    <select v-if="work.params.carCodes.length>1" v-model="historyCar" aria-label="历史车辆">
+     <option v-for="c in work.params.carCodes" :key="c">{{c}}</option>
+    </select>
+    <strong>历史作业 · {{work.params.startDate}} 至 {{work.params.endDate}}</strong>
+    <span>按已归属停车记录还原，含低频点和辅助停靠，不受规划天数门槛影响。</span>
    </div>
+   <div class="days">
+    <button v-for="d in history" :key="d.day" :class="{active:d===record}" :disabled="!!d.status"
+     :title="d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}</button>
+   </div>
+   <p v-if="!record">没有有效作业日。</p>
+   <p v-else-if="!record.items.length">{{record.day}} 没有已归属的停车记录。</p>
+   <template v-else>
+    <div class="daily">
+     <strong>{{record.day}} · {{record.items.length}} 次访问 · {{route.count}} 次推断收运</strong>
+     <span>{{route.hasDump?'按卸料记录分趟':'未识别到卸料，按全天展示'}} · 北京时间</span>
+     <button @click="emit('open-day',record.day,historyCar,false)">查看当日明细与 GPS</button>
+    </div>
+    <article v-for="trip in route.trips" :key="trip.number">
+     <header><strong>{{route.hasDump?'第 '+trip.number+' 趟':'全天'}}</strong><span>{{trip.count}} 次推断收运</span></header>
+     <div class="path">
+      <button v-for="v in trip.items" :key="v.id" :class="{aux:v.type!=='collect',focused:selected===v.id}"
+       @click="selected=v.id;historyMap?.focusHotspot(v.id)">
+       <b>{{v.id}}　{{v.name}}</b>
+       <small>{{types[v.type]}} · {{localTime(v.start)}}–{{localTime(v.end)}}</small>
+      </button>
+     </div>
+    </article>
+    <p v-if="!route.markers.length">部分停车缺少有效坐标，无法绘制完整顺序。</p>
+    <template v-else>
+     <label class="road-toggle" v-if="route.markers.length>1"><input type="checkbox" v-model="historyRoad">按实际顺序绘制百度推荐道路（缺少的路段将补算，非 GPS 轨迹）</label>
+     <WorkRoadMap v-if="historyRoad&&route.markers.length>1" :key="historyCar+record.day" :api="api"
+      :markers="route.markers" :stops="route.markers.slice(1)" label="实际顺序" :selected="selected" @select="selected=$event"/>
+     <ParkingMap v-else sequence ref="historyMap" :groups="route.markers" :links="route.links" :selected="selected"
+      @select="selected=$event" @clear-selection="selected=''"/>
+    </template>
+   </template>
+  </template>
+  <template v-else-if="plan">
    <div class="days">
     <button :class="{active:!day}" @click="date=''">全周期</button>
     <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{d.problems?' ⚠':''}}</button>
@@ -103,7 +148,16 @@ import {buildDraft,defaults} from '../workRouteDraft.js'
 import {costs,pairs} from '../workRoadCosts.js'
 
 const props=defineProps({work:Object,stats:Object,api:Function})
-const emit=defineEmits(['save-plan'])
+import {actualDays,actualRoute} from '../workActualRoute.js'
+import {types} from '../workAnalysis.js'
+const emit=defineEmits(['save-plan','open-day'])
+const actual=ref(false),historyDate=ref(''),historyCar=ref(props.work.params.carCodes[0])
+const historyMap=ref(),historyRoad=ref(false)
+const history=computed(()=>actualDays(props.work,props.stats.visits,historyCar.value))
+const record=computed(()=>history.value.find(d=>!d.status&&d.day===historyDate.value)
+ ||history.value.find(d=>d.items.length)||history.value.find(d=>!d.status))
+const route=computed(()=>actualRoute(record.value?.items||[]))
+const localTime=t=>new Date(t).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
 const saved=computed(()=>props.work.tripPlan)
 const options=ref({...defaults(props.work,props.stats),...saved.value?.options})
 const bases=computed(()=>props.stats.rows.filter(r=>r.type==='base'))
@@ -175,7 +229,7 @@ async function generate(){
    if(data.error)error.value=data.error
    else if(signature.value===input){
     emit('save-plan',{signature:input,options:snapshot.options,result:data.result})
-    renderVersion.value++;original.value=false;date.value=''
+    renderVersion.value++;actual.value=false;original.value=false;date.value=''
    }
    stop()
   }
@@ -206,7 +260,7 @@ const trips=computed(()=>{
   return {number,items,enabled,end,liters:enabled.reduce((sum,t)=>sum+(t.s.volume||0),0),missing:enabled.some(t=>!t.s.volume)}
  })
 })
-watch([date,original],()=>{selected.value=''})
+watch([date,original,actual,historyDate,historyCar],()=>{selected.value=''})
 const markers=computed(()=>[draft.value.base,...day.value.stops.map(s=>nodes.value[s.index])].map((p,i)=>({
  ...p,title:p.name,id:String(i),color:p.daily===undefined?'#c65b06':p.daily?'#195fb8':'#008568'
 })))
@@ -250,6 +304,7 @@ button.active,button.primary{color:white;background:#185ebc}
 .metrics div,article{padding:12px;border-radius:8px;background:#f3f7fc;margin-bottom:10px}
 .metrics b{display:block;font-size:19px;margin-top:6px}
 .path button{text-align:left;background:#e3efff}
+.road-toggle{display:flex;align-items:center;margin:10px 0}.path button.aux{color:#994000;background:#fff2df;border-color:#f7ce9d}
 .path button.extra{background:#e2f6ef;color:#08725e;border-color:#afe4cf}
 .path button.off{background:#f9fafb;color:#98a2b0;border-color:#e1e5ec}
 .path button.bad,.warn,summary{color:#b54708}

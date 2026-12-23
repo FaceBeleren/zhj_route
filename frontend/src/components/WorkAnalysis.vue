@@ -38,7 +38,7 @@
    </div>
    <section class="panel">
     <nav class="bar"><button v-for="t in (work.libraryId?tabs:tabs.slice(0,5))" :key="t" :class="{active:tab===t}" @click="tab=t">{{t}}</button></nav>
-    <WorkTripPlan v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
+    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
     <WorkSchedule v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api"/>
     <template v-if="tab===tabs[0]">
      <div class="bar"><p class="stretch">点击点位查看平分明细。总桶容量由有效停车位置平分，标黑位置不参与。默认每处每日计一次，可按点位启用重复计量，按近满清空估算。</p>
