@@ -173,7 +173,7 @@ function viewSelectedParking(){
 const props=defineProps({api:{type:Function,required:true}})
 const dateString=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(d)
 const today=dateString(new Date()), monthAgo=dateString(new Date(Date.now()-29*86400000))
-const form=reactive({startDate:monthAgo,endDate:today,stopMinutes:2,radius:50,minDays:2,minCount:2,scope:'job',algorithm:'nearest',dailyStart:'',dailyEnd:''})
+const form=reactive({startDate:monthAgo,endDate:today,stopMinutes:1,radius:50,minDays:2,minCount:2,scope:'job',algorithm:'nearest',dailyStart:'',dailyEnd:''})
 const companies=ref([]), companyKeyword=ref(''), unitId=ref(''), jobs=ref([]), routeId=ref(''), vehicles=ref([]), selectedCars=ref([])
 const loading=ref(false), busy=ref(false), error=ref(''), task=ref(null), selectedId=ref(''), planPoints=ref([]), planWarning=ref(''), showRaw=ref(true),showPlan=ref(true)
 const ownership=ref(null),baseline=ref(null),companyOnly=ref(false)
