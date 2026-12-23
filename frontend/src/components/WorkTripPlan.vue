@@ -1,0 +1,208 @@
+<template>
+ <section class="trip-plan">
+  <header>
+   <div><h3>按趟优化 · {{work.params.carCodes.join('、')}}</h3>
+    <p>沿用作业日历的频次和日期，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
+   </div>
+   <button v-if="running" @click="stop">停止计算</button>
+   <button v-else class="primary" @click="generate" :disabled="!!preview.error">{{options.road?'按百度道路优化':'直线试排'}}</button>
+  </header>
+  <fieldset :disabled="running">
+   <label>首日<input type="date" v-model="options.start"></label>
+   <label>发车<input type="time" v-model="options.departure"></label>
+   <label>出发与收车<select v-model="options.base"><option value="">请选择车队</option><option v-for="r in bases" :value="r.key" :key="r.key">{{r.name}}</option></select></label>
+   <label>每趟卸料<select v-model="options.dump"><option value="">请选择卸料点</option><option v-for="r in dumps" :value="r.key" :key="r.key">{{r.name}}</option></select></label>
+   <label>距离依据<select v-model="options.road"><option :value="false">直线试排</option><option :value="true">百度道路</option></select></label>
+   <label v-if="!options.road">试排速度 km/h<input type="number" min="1" v-model.number="options.speed"></label>
+   <label>至少出现（天）<input type="number" min="1" v-model.number="options.minDays"></label>
+  </fieldset>
+  <p v-if="preview.error" class="warn">{{preview.error}}</p>
+  <template v-else>
+   <p>{{mainCount}} 个每日任务 · {{draft.slots.length-mainCount}} 个按日插入任务 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。已确认的频次不受天数门槛限制。</p>
+   <details v-if="draft.excluded.length||draft.warnings.length"><summary>未排入 {{draft.excluded.length}} 个位置 · {{draft.warnings.length}} 项提示</summary>
+    <div class="notes"><span v-for="x in [...draft.excluded,...draft.warnings]" :key="x">{{x}}</span></div>
+   </details>
+   <p v-if="options.road" class="warn">最多 {{pairCount}} 个有向点对。点击优化将调用百度并缓存到当前浏览器，可停止后续算。缺少道路结果时停止计算。</p>
+   <p v-else>直线距离仅用于试排。道路里程和道路耗时请切换到百度道路。</p>
+  </template>
+  <p v-if="running" role="status">{{progress}}</p>
+  <p v-if="error" class="warn" role="alert">{{error}}</p>
+  <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
+  <template v-if="plan">
+   <div class="metrics">
+    <div>30 天经验顺序<b>{{km(plan.baseline.distance)}} km</b></div>
+    <div>30 天优化顺序<b>{{km(plan.optimized.distance)}} km</b></div>
+    <div>{{diff>=0?'减少':'增加'}}{{options.road?'道路':'直线'}}里程<b>{{km(Math.abs(diff))}} km</b></div>
+    <div>约束冲突（次）<b>{{plan.baseline.issues}} → {{plan.optimized.issues}}</b></div>
+   </div>
+   <p>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠，未校验载重。</p>
+   <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
+   <div class="tools">
+    <button :class="{active:original}" @click="original=true">经验顺序</button>
+    <button :class="{active:!original}" @click="original=false">优化顺序</button>
+    <button @click="download">导出 30 天顺序 CSV</button>
+    <small>点击页面上方“保存作业方案”可保留本次结果。</small>
+   </div>
+   <div class="days">
+    <button :class="{active:!day}" @click="date=''">全周期</button>
+    <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{d.problems?' ⚠':''}}</button>
+   </div>
+   <div v-if="day" class="daily">
+    <strong>{{day.day}} · {{day.stops.filter(x=>x.index<draft.slots.length).length}} 次收运 · 经验 {{km(before.meters)}} km → 优化 {{km(after.meters)}} km</strong>
+    <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
+    <span v-else>当天无收运任务</span>
+   </div>
+   <p>蓝色为每日主线，绿色为按日插入，灰色为当天跳过。选择日期后按当日顺序编号（含卸料），显示预计到达时间。</p>
+   <article v-for="(trip,index) in trips" :key="trip.number">
+    <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
+     <span>{{trip.enabled.length}} 个任务 <template v-if="day">· 桶容量合计 {{trip.liters.toLocaleString()}} L{{trip.missing?'（部分未配置）':''}}</template>{{day&&trip.end?' · '+clock(trip.end.arrival)+' 卸料':''}}</span>
+    </header>
+    <div class="path">
+     <button v-for="item in trip.items" :key="item.s.id" :class="{extra:!item.s.daily,off:!item.on,bad:item.stop?.alerts?.length,focused:day&&String(item.rank)===selected}"
+      @click="focus(item)" :title="item.s.frequency+' · 历史到访 '+item.s.support+' 天'">
+      <b>{{item.rank}}　{{item.s.name}}{{item.s.n>1?' · 第'+item.s.n+'次':''}}</b>
+      <small>{{item.s.frequency}}{{item.stop?' · '+clock(item.stop.arrival):''}}{{item.stop?.waiting>0?' · 等待 '+Math.ceil(item.stop.waiting/60)+' 分':''}}</small>
+      <small v-if="item.stop?.alerts?.length">{{item.stop.alerts.join('、')}}</small>
+     </button>
+    </div>
+   </article>
+   <p v-if="!day">全周期包含交替点。选择日期后查看各趟的桶容量合计。</p>
+   <p>末趟卸料后返回 {{draft.base.name}}。</p>
+   <div v-if="day?.stops.length">
+    <p>按当天访问顺序连线示意，线段不代表实际道路。{{selectedName}}</p>
+    <ParkingMap sequence :groups="markers" :selected="selected" :links="links" @select="selected=$event" @clear-selection="selected=''"/>
+   </div>
+  </template>
+ </section>
+</template>
+<script setup>
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import ParkingMap from './ParkingMap.vue'
+import {buildDraft,defaults} from '../workRouteDraft.js'
+import {costs,pairs} from '../workRoadCosts.js'
+
+const props=defineProps({work:Object,stats:Object,api:Function})
+const emit=defineEmits(['save-plan'])
+const saved=computed(()=>props.work.tripPlan)
+const options=ref({...defaults(props.work,props.stats),...saved.value?.options})
+const bases=computed(()=>props.stats.rows.filter(r=>r.type==='base'))
+const dumps=computed(()=>props.stats.rows.filter(r=>['station','disposal'].includes(r.type)))
+const preview=computed(()=>{
+ try{return {draft:buildDraft(props.work,props.stats,options.value)}}
+ catch(e){return {error:e.message}}
+})
+const draft=computed(()=>preview.value.draft)
+const pairCount=computed(()=>pairs(draft.value).length)
+const mainCount=computed(()=>draft.value.slots.filter(s=>s.daily).length)
+const signature=computed(()=>JSON.stringify(draft.value))
+const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
+const running=ref(false),progress=ref(''),error=ref(''),original=ref(false),date=ref(''),selected=ref('')
+let controller,worker
+function stop(){
+ controller?.abort()
+ worker?.terminate()
+ worker=null
+ controller=null
+ running.value=false
+}
+onBeforeUnmount(stop)
+watch(signature,()=>{stop();date.value='';error.value=''})
+async function generate(){
+ stop()
+ const request=new AbortController()
+ const input=signature.value
+ const snapshot=JSON.parse(input)
+ controller=request
+ running.value=true;error.value='';progress.value='准备距离矩阵…'
+ try{
+  const matrix=await costs(snapshot,props.api,request.signal,(n,total,online)=>{
+   progress.value='道路点对 '+n+' / '+total+' · 本次补算 '+online
+  })
+  if(controller!==request)return
+  progress.value='正在优化各趟顺序，按 30 天任务比较总成本…'
+  worker=new Worker(new URL('../workRouteWorker.js',import.meta.url),{type:'module'})
+  worker.onmessage=({data})=>{
+   if(controller!==request)return
+   if(data.error)error.value=data.error
+   else if(signature.value===input){
+    emit('save-plan',{signature:input,options:snapshot.options,result:data.result})
+    original.value=false;date.value=''
+   }
+   stop()
+  }
+  worker.onerror=e=>{if(controller===request){error.value=e.message||'路线计算失败';stop()}}
+  worker.postMessage({draft:snapshot,matrix})
+ }catch(e){if(controller===request){error.value=e.message;stop()}}
+}
+const km=m=>(m/1000).toFixed(2)
+const clock=t=>(t>=86400?'次日 ':'')+new Date(t*1000).toISOString().slice(11,16)
+const diff=computed(()=>plan.value.baseline.distance-plan.value.optimized.distance)
+const result=computed(()=>original.value?plan.value.baseline:plan.value.optimized)
+const day=computed(()=>result.value.days.find(d=>d.day===date.value))
+const before=computed(()=>plan.value.baseline.days.find(d=>d.day===date.value))
+const after=computed(()=>plan.value.optimized.days.find(d=>d.day===date.value))
+const nodes=computed(()=>[...draft.value.slots,draft.value.base,draft.value.dump])
+const trips=computed(()=>{
+ const groups=new Map()
+ const order=original.value?plan.value.original:plan.value.order
+ order.forEach((k,i)=>{
+  const s=nodes.value[k],position=day.value?.stops.findIndex(x=>x.index===k)
+  const stop=day.value?.stops[position]
+  if(!groups.has(s.trip))groups.set(s.trip,[])
+  groups.get(s.trip).push({s,k,rank:day.value?(stop?position+1:'—'):i+1,on:!day.value||!!stop,stop})
+ })
+ return [...groups].map(([number,items])=>{
+  const enabled=items.filter(t=>t.on)
+  const end=day.value?.stops.find(x=>x.trip===number&&x.index===draft.value.slots.length+1)
+  return {number,items,enabled,end,liters:enabled.reduce((sum,t)=>sum+(t.s.volume||0),0),missing:enabled.some(t=>!t.s.volume)}
+ })
+})
+watch([date,original],()=>{selected.value=''})
+const markers=computed(()=>[draft.value.base,...day.value.stops.map(s=>nodes.value[s.index])].map((p,i)=>({
+ ...p,title:p.name,id:String(i),color:p.daily===undefined?'#c65b06':p.daily?'#195fb8':'#008568'
+})))
+const links=computed(()=>markers.value.slice(1).map((g,i)=>({p:markers.value[i],g})))
+const selectedName=computed(()=>markers.value.find(m=>m.id===selected.value)?.title)
+function focus(item){
+ if(!day.value)return
+ const i=day.value.stops.findIndex(x=>x.index===item.k)
+ selected.value=i<0?'':String(i+1)
+}
+function download(){
+ const rows=[['日期','口径','距离依据','趟次','当日顺序','位置','预计到达','累计公里','提示']]
+ for(const d of result.value.days){
+  const head=[d.day,original.value?'经验':'优化',options.value.road?'百度道路':'直线试排']
+  if(!d.stops.length){rows.push([...head,'','','无任务']);continue}
+  rows.push([...head,1,0,draft.value.base.name,options.value.departure,0])
+  d.stops.forEach((x,i)=>rows.push([...head,x.trip,i+1,nodes.value[x.index].name,clock(x.arrival),km(x.meters),x.alerts?.join('、')||'']))
+ }
+ const quote=x=>'"'+String(x).replace(/^[=+@\-]/,"'$&").replaceAll('"','""')+'"'
+ const csv=rows.map(row=>row.map(quote).join(',')).join('\r\n')
+ const a=document.createElement('a')
+ a.download='分趟顺序-'+options.value.start+'.csv'
+ a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}))
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+</script>
+<style scoped>
+.trip-plan{color:#244466;font-size:13px}
+header,fieldset,.days,.tools,.daily,.notes,.path{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+header{justify-content:space-between}
+fieldset{border:0;padding:0}
+label{display:grid;gap:5px}
+input,select,button{font:inherit;color:#1659a1;background:white;border:1px solid #cedbee;padding:7px;border-radius:6px}
+input[type=number]{width:85px}
+button,summary{cursor:pointer}
+button:disabled{opacity:.5}
+button.active,button.primary{color:white;background:#185ebc}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-top:12px}
+.metrics div,article{padding:12px;border-radius:8px;background:#f3f7fc;margin-bottom:10px}
+.metrics b{display:block;font-size:19px;margin-top:6px}
+.path button{text-align:left;background:#e3efff}
+.path button.extra{background:#e2f6ef;color:#08725e;border-color:#afe4cf}
+.path button.off{background:#f9fafb;color:#98a2b0;border-color:#e1e5ec}
+.path button.bad,.warn,summary{color:#b54708}
+.path button.focused{outline:2px solid #2468d4}.path button.bad{border-color:#eb9a52}
+small{display:block;margin-top:4px}
+article header{margin-top:0}.path{margin-bottom:0}
+</style>
