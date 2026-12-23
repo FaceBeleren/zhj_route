@@ -13,7 +13,7 @@
         <g v-for="g in groups" :key="g.id" class="parking-map-point" @click="$emit('select',g.id)">
           <circle v-if="picked.has(g.id)" :cx="x(g.longitude)" :cy="y(g.latitude)" r="12" fill="none" stroke="#f59e0b" stroke-width="4" />
           <circle :cx="x(g.longitude)" :cy="y(g.latitude)" :r="selected===g.id?12:8" :fill="g.color || (selected===g.id?'#ea580c':'#2563eb')" stroke="white" stroke-width="2" />
-          <text :x="x(g.longitude)+12" :y="y(g.latitude)-8" font-size="13">{{sequence?g.id:g.id+' · '+g.dayCount+'天'}}</text>
+          <text :x="x(g.longitude)+12" :y="y(g.latitude)-8" font-size="13">{{sequence?g.id:g.label||g.id+' · '+g.dayCount+'天'}}</text>
         </g>
         <g v-if="activeEvent" aria-label="选中的单次停车位置"><circle :cx="x(activeEvent.longitude)" :cy="y(activeEvent.latitude)" r="14" fill="none" stroke="#7c3aed" stroke-width="3" /><circle :cx="x(activeEvent.longitude)" :cy="y(activeEvent.latitude)" r="5" fill="#7c3aed" stroke="white" stroke-width="2" /><text :x="x(activeEvent.longitude)+18" :y="y(activeEvent.latitude)+22" font-size="13" fill="#6d28d9">{{activeLabel}}</text></g>
       </svg><p v-else>开始分析后，停车热点将在这里显示</p>
@@ -22,14 +22,15 @@
     </div>
     <div v-if="activeEvent" class="parking-map-event" role="status">本次停车：{{activeLabel}} · {{Number(activeEvent.longitude).toFixed(6)}}, {{Number(activeEvent.latitude).toFixed(6)}}</div>
     <small v-if="sequence">数字为访问顺序，绿色虚线按访问顺序直连。蓝线为按需加载的车辆 GPS 轨迹。</small>
+    <small v-else-if="editable">拖动选中标记可调整规划坐标，也可在右侧输入经纬度。</small>
     <small v-else-if="ownership">绿色为岗位点，虚线连接选中点的归属关系。灰色散点为原始停车。坐标 BD09。</small>
     <small v-else>紫色：选中单次停车　蓝色：热点中心　橙色：选中热点　灰色：原始停车　绿色：岗位规划点。<span v-if="excluded.length"> 浅灰空心：未计入停车。</span>坐标 BD09。</small>
   </section>
 </template>
 <script setup>
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-const props=defineProps({ hint:String,extent:Array,boxing:Boolean,checked:{type:Array,default:()=>[]},sequence:Boolean,track:{type:Array,default:()=>[]},ownership:Boolean,parentKey:String,links:{type:Array,default:()=>[]},activeEvent:{type:Object,default:null}, excluded:{type:Array,default:()=>[]}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
-const emit=defineEmits(['select','clear-selection','parent','box'])
+const props=defineProps({ hint:String,editable:Boolean,extent:Array,boxing:Boolean,checked:{type:Array,default:()=>[]},sequence:Boolean,track:{type:Array,default:()=>[]},ownership:Boolean,parentKey:String,links:{type:Array,default:()=>[]},activeEvent:{type:Object,default:null}, excluded:{type:Array,default:()=>[]}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
+const emit=defineEmits(['move','select','clear-selection','parent','box'])
 const el=ref(null), ready=ref(false), status=ref('正在准备地图')
 const frame=ref(null),preview=ref(null),drag=ref(null)
 const picked=computed(()=>new Set(props.checked))
@@ -122,9 +123,13 @@ async function draw(){
    const ring=picked.value.has(g.id)?'<circle cx="13" cy="13" r="11.5" fill="none" stroke="#f59e0b" stroke-width="3"/>':''
    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26">'+ring+'<circle cx="13" cy="13" r="'+(active?11:8)+'" fill="'+color+'" stroke="white" stroke-width="2"/></svg>'
    const icon=new B.Icon('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),new B.Size(26,26))
-   const marker=new B.Marker(pos,{icon});marker.setTitle(props.sequence?g.title:g.id+' · '+g.dayCount+'天 / '+g.count+'次');marker.addEventListener('click',()=>emit('select',g.id));map.addOverlay(marker)
+   const marker=new B.Marker(pos,{icon});marker.setTitle(props.sequence||props.editable?g.title:g.id+' · '+g.dayCount+'天 / '+g.count+'次');marker.addEventListener('click',()=>emit('select',g.id));map.addOverlay(marker)
+   if(props.editable && active){
+    marker.enableDragging()
+    marker.addEventListener('dragend',e=>emit('move',e.point.lng,e.point.lat))
+   }
    if(props.ownership && !active && !props.links.some(l=>l.g.id===g.id))continue
-   const label=new B.Label(props.sequence?g.id:g.id+' · '+g.dayCount+'天',{position:pos,offset:new B.Size(12,-20)});label.setStyle({color,backgroundColor:'white',border:'1px solid '+color,borderRadius:'4px',padding:'3px 5px'});label.addEventListener('click',()=>emit('select',g.id));map.addOverlay(label)
+   const label=new B.Label(props.sequence?g.id:g.label||g.id+' · '+g.dayCount+'天',{position:pos,offset:new B.Size(12,-20)});label.setStyle({color,backgroundColor:'white',border:'1px solid '+color,borderRadius:'4px',padding:'3px 5px'});label.addEventListener('click',()=>emit('select',g.id));map.addOverlay(label)
   }
   if(props.sequence && props.selected){
    const current=props.groups.find(g=>g.id===props.selected)

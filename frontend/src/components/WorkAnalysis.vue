@@ -1,5 +1,6 @@
 <template>
- <div class="work" ref="page">
+ <WorkLibrary v-if="librarySource" :api="api" :initial="librarySource" @back="librarySource=null"/>
+ <div v-show="!librarySource" class="work" ref="page">
   <section class="panel">
    <div class="bar">
     <button @click="back">‹ 返回停车结论</button>
@@ -12,6 +13,7 @@
     <button :disabled="busy" @click="open(version)">打开</button>
     <button v-if="work" @click="download">导出 JSON</button>
     <button class="primary" :disabled="busy || !work" @click="save">保存作业方案</button>
+    <button :disabled="busy||!work" @click="librarySource={work:clone(work)}">生成作业点位库</button>
    </div>
    <p v-if="busy">正在处理…</p>
    <p v-if="error" role="alert">{{error}}</p>
@@ -215,11 +217,13 @@ import {readPlan,listWork,saveWork,readWork} from '../parkingLibrary.js'
 import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
 import {timelineTick} from '../parkingTimeline.js'
 import {newBin,restoreRules,ruleText} from '../workRules.js'
+import WorkLibrary from './WorkLibrary.vue'
 import WorkRules from './WorkRules.vue'
 import RoutePattern from './RoutePattern.vue'
 import {calendarNote} from '../routePatterns.js'
 import ParkingMap from './ParkingMap.vue'
 
+const librarySource=ref(null)
 const props=defineProps({sourceId:String,api:Function})
 const emit=defineEmits(['back'])
 const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置']
