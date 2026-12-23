@@ -1,0 +1,51 @@
+const ms=86400000
+export const shiftDate=(d,i)=>new Date(Date.parse(d)+i*ms).toISOString().slice(0,10)
+export const weekNames='日一二三四五六'
+export function validSchedule(s){
+ if(!s||!Number.isSafeInteger(s.count)||s.count<1)return false
+ if(s.mode==='weekly')return Array.isArray(s.weekdays)&&s.weekdays.length>0&&
+   s.weekdays.every(d=>Number.isInteger(d)&&d>=0&&d<=6)
+ return s.mode==='interval'&&Number.isSafeInteger(s.period)&&s.period>0&&
+   /^\d{4}-\d{2}-\d{2}$/.test(s.anchor)&&Number.isFinite(Date.parse(s.anchor))&&shiftDate(s.anchor,0)===s.anchor
+}
+export function historical(row){
+ const c=row.calendar
+ if(!c?.count)return null
+ return {mode:c.weekdays?'weekly':'interval',weekdays:c.weekdays?.slice()||[],period:c.period,anchor:c.phase,count:c.count}
+}
+export function registered(row,f){
+ if(!f?.count||!(f.period===1||f.count===1))return null
+ const h=historical(row)
+ const anchor=h?.period===f.period?h.anchor:Object.keys(row.counts).filter(d=>row.counts[d]).sort().at(-1)
+ return {mode:'interval',period:f.period,count:f.count,anchor:anchor||'',weekdays:[]}
+}
+export function suggestion(row){
+ if(row.schedule)return row.schedule
+ if(row.useConfig||row.manual)return registered(row,row.useConfig?row.configured:row.manual)
+ return historical(row)
+}
+export function scheduleLabel(s){
+ if(!validSchedule(s))return '待确认'
+ const when=s.mode==='weekly'?'周'+[...s.weekdays].sort((a,b)=>(a||7)-(b||7)).map(d=>weekNames[d]).join('、'):
+ s.period===1?'每天':'每'+s.period+'天（基准 '+s.anchor+'）'
+ return when+' × '+s.count
+}
+export function makeCalendar(rows,start,length=30){
+ if(!start||!Number.isFinite(Date.parse(start)))return []
+ const rules=rows.filter(r=>r.type==='collect').map(row=>({row,s:suggestion(row)})).filter(x=>validSchedule(x.s))
+ return Array.from({length},(_,i)=>{
+  const day=shiftDate(start,i),week=new Date(day).getUTCDay()
+  const tasks=[]
+  let volume=0,minutes=0,count=0,missing=0
+  for(const {row,s} of rules){
+   if(s.mode==='weekly'?!s.weekdays.includes(week):(Date.parse(day)-Date.parse(s.anchor))/ms%s.period!==0)continue
+   tasks.push({key:row.key,name:row.name,count:s.count,confirmed:!!row.schedule})
+   count+=s.count
+   const duration=row.minutes??row.avgStop
+   if(!row.volume||duration==null)missing++
+   volume+=(row.volume||0)*s.count
+   minutes+=(duration||0)*s.count
+  }
+  return {day,week,count,tasks,volume,minutes,missing}
+ })
+}

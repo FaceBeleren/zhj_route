@@ -39,7 +39,7 @@ export function prepareWork(plan,frequencies=[]){
       const p=row.libraryPoint,s=p.settings
       return {key,name,latitude,longitude,added:p.added,type:s.type,libraryPointId:p.id,libraryParent:p.parent,
         bins:s.capacity>0?[{liter:s.capacity,count:1}]:[],registered:p.registered,configured:p.configured,manual:p.manual,useConfig:p.useConfig,repeatVisits:p.repeatVisits,
-        registeredRules:p.registeredRules,rules:s.rules,minutes:s.minutes,schedule:s.schedule}
+        registeredRules:p.registeredRules,rules:s.rules,minutes:s.minutes,schedule:s.schedule,savedSchedule:s.schedule,libraryRevision:p.revision}
     }
     const bins=buckets(row?.containerInfo)
     if(!bins.length && row?.estimatedVolumeLiter>0)bins.push({liter:+row.estimatedVolumeLiter,count:1})

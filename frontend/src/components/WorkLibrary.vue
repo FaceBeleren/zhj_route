@@ -63,6 +63,7 @@
       <label>匹配半径（米）<input required type="number" min="1" step="any" v-model.number="draft.radius"></label>
       <label>服务时长（分）<input required type="number" min="0" step="any" v-model.number="draft.minutes"></label>
       <template v-if="draft.type==='collect'">
+       <small v-if="draft.schedule">已确认规划频次　{{scheduleLabel(draft.schedule)}}</small>
        <small>原岗位桶配置　{{point.parentBins?.map(b=>b.liter+'L × '+b.count).join('、') || '未登记'}} · {{draft.capacitySource || point.allocation}}</small>
        <label>本位置容量（L）<input type="number" min="0" step="any" required v-model.number="draft.capacity" @input="draft.capacitySource='人工调整'"></label>
       </template>
@@ -77,6 +78,7 @@
  </section>
 </template>
 <script setup>
+import {scheduleLabel} from '../workSchedule.js'
 import {computed,ref,onMounted,nextTick,watch} from 'vue'
 import {listWork,readWork,readPlan} from '../parkingLibrary.js'
 import {types} from '../workAnalysis.js'
