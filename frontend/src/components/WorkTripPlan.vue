@@ -5,7 +5,7 @@
     <p>按「到访频次」中的规划频次排任务，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
-   <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking">{{options.road?'按百度道路优化':'直线试排'}}</button>
+   <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking||testing">{{options.road?'按百度道路优化':'直线试排'}}</button>
   </header>
   <div class="tools" v-if="work.libraryId">
    <button :disabled="checking||running" @click="checkWindows">{{checking?'正在核对…':'核对点位库时间窗'}}</button>
@@ -56,11 +56,11 @@
   <template v-if="plan&&!actual">
    <p v-if="!plan.version" class="warn">当前显示旧版计算结果。请重新优化，以便提前安排其他收运任务，减少等候。</p>
    <div class="metrics">
-    <div>30 天经验顺序<b>{{km(plan.baseline.distance)}} km</b></div>
-    <div>30 天优化顺序<b>{{km(plan.optimized.distance)}} km</b></div>
+    <div>{{period}}经验顺序<b>{{km(beforeTotal)}} km</b></div>
+    <div>{{period}}优化顺序<b>{{km(afterTotal)}} km</b></div>
     <div>{{diff>=0?'减少':'增加'}}{{options.road?'道路':'直线'}}里程<b>{{km(Math.abs(diff))}} km</b></div>
-    <div>30 天等待（分）<b>{{Math.round(plan.baseline.wait/60)}} → {{Math.round(plan.optimized.wait/60)}}</b></div>
-    <div>约束冲突（次）<b>{{plan.baseline.issues}} → {{plan.optimized.issues}}</b></div>
+    <div>{{period}}等待（分）<b>{{waiting(before,plan.baseline)}} → {{waiting(after,plan.optimized)}}</b></div>
+    <div>约束冲突（次）<b>{{before?.problems??plan.baseline.issues}} → {{after?.problems??plan.optimized.issues}}</b></div>
    </div>
    <p><span v-if="plan.version">优先满足约束，再综合比较里程、行驶时间与等待时间。</span>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠，未校验载重。</p>
    <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
@@ -80,13 +80,32 @@
      <option v-for="c in work.params.carCodes" :key="c">{{c}}</option>
     </select>
     <strong>历史作业 · {{work.params.startDate}} 至 {{work.params.endDate}}</strong>
-    <span>按已归属停车记录还原，含低频点和辅助停靠，不受规划天数门槛影响。</span>
+    <button v-if="testing" @click="cancelTest">停止回测</button>
+    <button v-else class="primary" :disabled="running||!plan||!options.road" @click="runTest">{{report?'重新回测':'计算历史里程'}}</button>
+    <span v-if="!plan||!options.road">先按百度道路优化，再用历史任务回测。</span>
+    <span role="status">{{testMessage}}</span>
    </div>
+   <template v-if="report">
+    <div class="metrics">
+     <div>GPS 轨迹里程<b>{{distance(totals.gps)}}</b></div>
+     <div>实际顺序 · 百度<b>{{distance(totals.actual)}}</b></div>
+     <div>经验顺序 · 百度<b>{{distance(totals.experience)}}</b></div>
+     <div>优化顺序 · 百度<b>{{distance(totals.optimized)}}</b></div>
+     <div>较实际顺序{{totals.actual>=totals.optimized?'减少':'增加'}}<b>{{totals.roadDays?distance(Math.abs(totals.actual-totals.optimized)):'—'}}</b></div>
+    </div>
+    <p>{{record?.day||'全周期'}} · GPS 有效 {{totals.gpsDays}} 天 · 三种道路顺序可比 {{totals.roadDays}} 天 · {{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
+    <details><summary>查看回测口径{{totals.notes.length?'及缺失记录（'+totals.notes.length+' 天）':''}}</summary>
+     <p>从首个已归属停靠离开到末个停靠到达，不补首尾未记录的路程。GPS 按采样点累加，断档超过 5 分钟或跳点超过 150 km/h 的日期不计 GPS。道路按库内坐标计算，任一路段缺失则当天三种道路里程均不计。</p>
+     <p>沿用当天任务和分趟，固定首末访问、辅助停靠和未匹配位置，其余按已有模板调序。仅比较路程，未重验时间窗和载重。保存作业方案可保留回测。</p>
+     <div v-for="n in totals.notes" :key="n.day">{{n.day}} {{n.note}} {{n.roadNote}}</div>
+    </details>
+   </template>
    <div class="days">
+    <button v-if="report" :class="{active:!record}" @click="historyDate='all'">全周期</button>
     <button v-for="d in history" :key="d.day" :class="{active:d===record}" :disabled="!!d.status"
      :title="d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}</button>
    </div>
-   <p v-if="!record">没有有效作业日。</p>
+   <p v-if="!record">{{report?'选择历史日期查看当天里程和实际路线。':'没有有效作业日。'}}</p>
    <p v-else-if="!record.items.length">{{record.day}} 没有已归属的停车记录。</p>
    <template v-else>
     <div class="daily">
@@ -155,6 +174,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
+import {backtest,mileageSummary} from '../workBacktest.js'
 const renderVersion=ref(0)
 import {weekNames} from '../workSchedule.js'
 import {buildDraft,defaults,previewTasks} from '../workRouteDraft.js'
@@ -167,7 +187,7 @@ const emit=defineEmits(['save-plan','open-day'])
 const actual=ref(false),historyDate=ref(''),historyCar=ref(props.work.params.carCodes[0])
 const historyMap=ref(),historyRoad=ref(false)
 const history=computed(()=>actualDays(props.work,props.stats.visits,historyCar.value))
-const record=computed(()=>history.value.find(d=>!d.status&&d.day===historyDate.value)
+const record=computed(()=>historyDate.value==='all'&&report.value?null:history.value.find(d=>!d.status&&d.day===historyDate.value)
  ||history.value.find(d=>d.items.length)||history.value.find(d=>!d.status))
 const route=computed(()=>actualRoute(record.value?.items||[]))
 const localTime=t=>new Date(t).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
@@ -184,6 +204,35 @@ const pairCount=computed(()=>pairs(draft.value).length)
 const mainCount=computed(()=>draft.value.slots.filter(s=>s.daily).length)
 const signature=computed(()=>JSON.stringify(draft.value))
 const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
+const testKey=computed(()=>JSON.stringify([historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
+ props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
+const report=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
+const totals=computed(()=>mileageSummary(report.value,record.value?.day))
+const distance=m=>Number.isFinite(m)?km(m)+' km':'—'
+const testing=ref(false),testMessage=ref('')
+let testRequest
+function cancelTest(){
+ testRequest?.abort()
+ testRequest=null
+ testing.value=false
+ testMessage.value=''
+}
+watch([testKey,plan],cancelTest)
+onBeforeUnmount(cancelTest)
+async function runTest(){
+ cancelTest()
+ const request=testRequest=new AbortController()
+ testing.value=true
+ try{
+  const days=await backtest(history.value,props.work.params,historyCar.value,props.stats.rows,draft.value,plan.value,
+   props.api,request.signal,msg=>{if(testRequest===request)testMessage.value=msg})
+  if(testRequest!==request)return
+  historyDate.value='all'
+  emit('save-plan',{...saved.value,replay:{key:testKey.value,days}})
+  testMessage.value=''
+ }catch(e){if(testRequest===request)testMessage.value=e.message}
+ finally{if(testRequest===request)testing.value=false}
+}
 const running=ref(false),progress=ref(''),error=ref(''),original=ref(false),date=ref(''),selected=ref('')
 const calendar=computed(()=>previewTasks(props.stats.rows,options.value.start,options.value.minDays))
 const taskDay=computed(()=>calendar.value.find(d=>d.day===date.value)||calendar.value[0])
@@ -254,7 +303,11 @@ async function generate(){
 }
 const km=m=>(m/1000).toFixed(2)
 const clock=t=>(t>=86400?'次日 ':'')+new Date(t*1000).toISOString().slice(11,16)
-const diff=computed(()=>plan.value.baseline.distance-plan.value.optimized.distance)
+const period=computed(()=>day.value?'当日':'30 天')
+const waiting=(d,total)=>Math.round((d?d.stops.reduce((n,x)=>n+(x.waiting||0),0):total.wait)/60)
+const beforeTotal=computed(()=>before.value?.meters??plan.value.baseline.distance)
+const afterTotal=computed(()=>after.value?.meters??plan.value.optimized.distance)
+const diff=computed(()=>beforeTotal.value-afterTotal.value)
 const result=computed(()=>original.value?plan.value.baseline:plan.value.optimized)
 const day=computed(()=>result.value.days.find(d=>d.day===date.value))
 const before=computed(()=>plan.value.baseline.days.find(d=>d.day===date.value))

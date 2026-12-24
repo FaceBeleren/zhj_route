@@ -48,7 +48,11 @@ const validCost=r=>Number.isFinite(r?.meters)&&r.meters>0&&Number.isFinite(r.sec
 
 // 新点对由后端写入独立的道路表。浏览器旧版只有距离和耗时，缺图时按执行日补全。
 export async function costs(draft,api,signal,progress=()=>{},openCache=cache){
- const road=draft.options.road,all=pairs(draft),matrix={}
+ return edgeCosts(pairs(draft),draft.options.road,draft.speed,api,signal,progress,openCache)
+}
+
+export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCache=cache,allowMissing=false){
+ const matrix={}
  const saved=road?await lookup(all,api,signal,false):new Map()
  let legacy=new Map()
  if(road){
@@ -60,11 +64,18 @@ export async function costs(draft,api,signal,progress=()=>{},openCache=cache){
  for(const [a,b] of all){
   signal?.throwIfAborted()
   const id=edgeId(a,b),length=meters(a,b)
-  let cost={meters:length,seconds:length*3.6/draft.speed}
+  let cost={meters:length,seconds:length*3.6/speed}
   if(road&&length>0){
    cost=saved.get(id)||legacy.get(id)
    if(!validCost(cost)){
-    cost=await post(api,'resolve',pairData(a,b),signal,false)
+    try{
+     cost=await post(api,'resolve',pairData(a,b),signal,false)
+    }catch(e){
+     signal?.throwIfAborted()
+     if(!allowMissing)throw e
+     continue
+    }
+    if(!validCost(cost)&&allowMissing)continue
     if(!validCost(cost))throw Error(a.name+' → '+b.name+' 未取得百度道路距离或耗时，已停止。')
     saved.set(id,cost)
     online++
