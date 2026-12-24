@@ -1,7 +1,7 @@
 <template>
  <section class="trip-plan">
   <header>
-   <div><h3>按趟优化 · {{work.params.carCodes.join('、')}}</h3>
+   <div><h3>未来 30 天统一规划 · {{work.params.carCodes.join('、')}}</h3>
     <p>按「到访频次」中的规划频次排任务，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
@@ -66,20 +66,22 @@
    <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
   </template>
   <div class="tools">
-   <button :disabled="!plan" :class="{active:!actual&&original}" @click="actual=false;original=true">经验顺序</button>
-   <button :class="{active:actual}" @click="actual=true">实际顺序</button>
-   <button :disabled="!plan" :class="{active:!actual&&!original}" @click="actual=false;original=false">优化顺序</button>
+   <button :disabled="!plan" :class="{active:!actual&&original}" @click="actual=false;original=true">规划前 · 经验模板</button>
+   <button :disabled="!plan" :class="{active:!actual&&!original}" @click="actual=false;original=false">规划后 · 统一模板</button>
    <template v-if="plan&&!actual">
     <button @click="download">导出 30 天顺序 CSV</button>
     <small>点击页面上方“保存作业方案”可保留本次结果。</small>
    </template>
   </div>
+  <details class="preview" @toggle="actual=$event.target.open" :open="actual">
+   <summary>高级 · 将未来统一模板套回历史作业日</summary>
+  </details>
   <template v-if="actual">
    <div class="tools">
     <select v-if="work.params.carCodes.length>1" v-model="historyCar" aria-label="历史车辆">
      <option v-for="c in work.params.carCodes" :key="c">{{c}}</option>
     </select>
-    <strong>历史作业 · {{work.params.startDate}} 至 {{work.params.endDate}}</strong>
+    <strong>统一模板回测 · {{work.params.startDate}} 至 {{work.params.endDate}}</strong>
     <button v-if="testing" @click="cancelTest">停止回测</button>
     <button v-else class="primary" :disabled="running||!plan||!options.road" @click="runTest">{{report?'重新回测':'计算历史里程'}}</button>
     <span v-if="!plan||!options.road">先按百度道路优化，再用历史任务回测。</span>

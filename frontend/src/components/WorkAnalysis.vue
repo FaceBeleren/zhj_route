@@ -38,7 +38,8 @@
    </div>
    <section class="panel">
     <nav class="bar"><button v-for="t in (work.libraryId?tabs:tabs.slice(0,5))" :key="t" :class="{active:tab===t}" @click="tab=t">{{t}}</button></nav>
-    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
+    <WorkDayCompare v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @open-day="openRouteDay" @save="work.dayComparison=$event"/>
+    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
     <template v-if="tab===tabs[0]">
      <div class="bar"><p class="stretch">点击点位查看平分明细。总桶容量由有效停车位置平分，标黑位置不参与。默认每处每日计一次，可按点位启用重复计量，按近满清空估算。</p>
       <input placeholder="搜索点位" v-model.trim="keyword" />
@@ -220,6 +221,7 @@
  </div>
 </template>
 <script setup>
+import WorkDayCompare from './WorkDayCompare.vue'
 import WorkTripPlan from './WorkTripPlan.vue'
 import WorkFrequencyCell from './WorkFrequencyCell.vue'
 import {historical,validSchedule} from '../workSchedule.js'
@@ -237,7 +239,7 @@ import ParkingMap from './ParkingMap.vue'
 const librarySource=ref(null)
 const props=defineProps({sourceId:String,api:Function})
 const emit=defineEmits(['back'])
-const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','分趟优化']
+const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','路线优化对比','未来规划']
 const tab=ref(tabs[0]),work=ref(null),page=ref(),busy=ref(false),error=ref(''),message=ref('')
 const version=ref(''),versions=ref([]),dirty=ref(false),keyword=ref(''),missingOnly=ref(false)
 const dayIndex=ref(0),car=ref(''),selected=ref(''),map=ref()

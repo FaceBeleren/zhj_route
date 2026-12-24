@@ -1,6 +1,6 @@
 // 序列是所有天共享的模板。评价时只走当天启用的点，未执行的相邻边不计成本。
 const seconds=t=>{const [h,m,s=0]=t.split(':').map(Number);return h*3600+m*60+s}
-function windows(r){
+export function windows(r){
  const allow=r.allowTimeBegin||r.allowTimeEnd,bar=r.barredTimeBegin&&r.barredTimeEnd
  const end=t=>seconds(t)+(t.length===5?59:0)
  const inside=(t,a,b)=>a<=b?t>=a&&t<=b:t>=a||t<=b

@@ -73,9 +73,10 @@ export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCa
     }catch(e){
      signal?.throwIfAborted()
      if(!allowMissing)throw e
+     progress(++finished,all.length,online)
      continue
     }
-    if(!validCost(cost)&&allowMissing)continue
+    if(!validCost(cost)&&allowMissing){progress(++finished,all.length,online);continue}
     if(!validCost(cost))throw Error(a.name+' → '+b.name+' 未取得百度道路距离或耗时，已停止。')
     saved.set(id,cost)
     online++
