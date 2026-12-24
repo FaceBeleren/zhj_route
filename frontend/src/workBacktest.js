@@ -116,3 +116,11 @@ export function mileageSummary(days,date){
   optimized:sum(road,'optimized'),gpsDays:gps.length,roadDays:road.length,
   unmatched:road.reduce((n,r)=>n+(r.unmatched||0),0),notes:chosen.filter(d=>d.note||d.roadNote)}
 }
+
+export function pairedMileage(days){
+ const paired=days.filter(d=>Number.isFinite(d.actual)&&Number.isFinite(d.optimized)&&Number.isFinite(d.gps))
+ const summary=mileageSummary(paired)
+ const road=days.filter(d=>Number.isFinite(d.actual)&&Number.isFinite(d.optimized))
+ return {...summary,shorter:road.filter(d=>d.optimized<d.actual).length,
+  longer:road.filter(d=>d.optimized>d.actual).length}
+}

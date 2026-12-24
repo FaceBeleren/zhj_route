@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {backtest,replayOrders,trackLength,mileageSummary} from '../src/workBacktest.js'
+import {backtest,replayOrders,trackLength,mileageSummary,pairedMileage} from '../src/workBacktest.js'
 
 const epoch=Date.parse('2026-12-01T23:58:00+08:00')
 const visits=['base','A','B','X','A','dump','B','end'].map((key,i)=>({
@@ -39,4 +39,10 @@ test('跨日取两天 GPS，有向 OD 同口径比较，日期与累计联动',a
  const broken=await run((url,opts)=>url.includes('/cached')?JSON.parse(opts.body).map(()=>null):url.includes('/resolve')?Promise.reject(Error('缺少道路')):load(url,opts))
  assert.equal(mileageSummary(broken).roadDays,0)
  assert.equal(mileageSummary(broken).gpsDays,1)
+})
+
+test('同日对比只取 GPS 和道路均有效的日期，调序效果按全部道路有效日统计',()=>{
+ const paired=pairedMileage([{actual:100,experience:140,optimized:99,gps:120,unmatched:0},
+  {actual:20,optimized:25,gps:null},{gps:200},{note:'记录不足'}])
+ assert.deepEqual([paired.gpsDays,paired.gps,paired.actual,paired.optimized,paired.shorter,paired.longer],[1,120,100,99,1,1])
 })

@@ -87,8 +87,8 @@
    </div>
    <template v-if="report">
     <div class="metrics">
-     <div>GPS 轨迹里程<b>{{distance(totals.gps)}}</b></div>
-     <div>实际顺序 · 百度<b>{{distance(totals.actual)}}</b></div>
+     <div>GPS 实走 · {{totals.gpsDays}} 天<b>{{distance(totals.gps)}}</b></div>
+     <div>司机顺序 · 百度 {{totals.roadDays}} 天<b>{{distance(totals.actual)}}</b></div>
      <div>经验顺序 · 百度<b>{{distance(totals.experience)}}</b></div>
      <div>优化顺序 · 百度<b>{{distance(totals.optimized)}}</b></div>
      <div>较实际顺序{{totals.actual>=totals.optimized?'减少':'增加'}}<b>{{totals.roadDays?distance(Math.abs(totals.actual-totals.optimized)):'—'}}</b></div>
@@ -105,7 +105,23 @@
     <button v-for="d in history" :key="d.day" :class="{active:d===record}" :disabled="!!d.status"
      :title="d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}</button>
    </div>
-   <p v-if="!record">{{report?'选择历史日期查看当天里程和实际路线。':'没有有效作业日。'}}</p>
+   <template v-if="report&&!record">
+    <p v-if="paired.gpsDays">同日对比（{{paired.gpsDays}} 天）　GPS 实走 <b>{{distance(paired.gps)}}</b>　司机顺序 {{distance(paired.actual)}}　经验顺序 {{distance(paired.experience)}}　优化顺序 {{distance(paired.optimized)}}</p>
+    <p>按百度道路比较，优化后少走 {{paired.shorter}} 天，多走 {{paired.longer}} 天。点击日期查看当天路线。单位为公里。</p>
+    <div class="daily-compare">
+     <table>
+      <thead><tr><th>作业日</th><th>GPS 实走</th><th>司机顺序</th><th>经验顺序</th><th>优化顺序</th><th>优化相对司机顺序</th><th>说明</th></tr></thead>
+      <tbody><tr v-for="d in report" :key="d.day">
+       <td><button @click="historyDate=d.day">{{d.day}}</button></td>
+       <td><strong>{{kmCell(d.gps)}}</strong></td><td>{{kmCell(d.actual)}}</td>
+       <td>{{kmCell(d.experience)}}</td><td>{{kmCell(d.optimized)}}</td>
+       <td :class="{better:d.optimized<d.actual,warn:d.optimized>d.actual}">{{changeLabel(d.optimized-d.actual)}}</td>
+       <td>{{[d.note,d.roadNote].filter(Boolean).join(' · ')}}</td>
+      </tr></tbody>
+     </table>
+    </div>
+   </template>
+   <p v-else-if="!record">没有有效作业日。</p>
    <p v-else-if="!record.items.length">{{record.day}} 没有已归属的停车记录。</p>
    <template v-else>
     <div class="daily">
@@ -174,7 +190,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
-import {backtest,mileageSummary} from '../workBacktest.js'
+import {backtest,mileageSummary,pairedMileage} from '../workBacktest.js'
 const renderVersion=ref(0)
 import {weekNames} from '../workSchedule.js'
 import {buildDraft,defaults,previewTasks} from '../workRouteDraft.js'
@@ -207,6 +223,9 @@ const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.re
 const testKey=computed(()=>JSON.stringify([historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
  props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
 const report=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
+const paired=computed(()=>pairedMileage(report.value))
+const kmCell=m=>Number.isFinite(m)?(m/1000).toFixed(3):'—'
+const changeLabel=m=>!Number.isFinite(m)?'—':m===0?'持平':(m>0?'多走 ':'少走 ')+kmCell(Math.abs(m))
 const totals=computed(()=>mileageSummary(report.value,record.value?.day))
 const distance=m=>Number.isFinite(m)?km(m)+' km':'—'
 const testing=ref(false),testMessage=ref('')
@@ -360,6 +379,14 @@ function download(){
 .preview .notes span{background:#edf4fc;padding:5px;border-radius:4px}
 .changes{display:grid;gap:6px;max-height:160px;overflow:auto;width:100%}
 .changes label{display:flex;align-items:center;gap:6px}
+.daily-compare{overflow:auto;max-height:56vh;font-variant-numeric:tabular-nums}
+.daily-compare table{width:100%;border-spacing:0;white-space:nowrap}
+.daily-compare th,.daily-compare td{text-align:right;padding:6px 12px;border-bottom:1px solid #e0e9f2}
+.daily-compare th{position:sticky;top:0;background:#edf4fc}
+.daily-compare tr>:first-child,.daily-compare tr>:last-child{text-align:left}
+.daily-compare tr:hover{background:#f3f7fc}
+.daily-compare button{border:0;background:transparent;padding:3px 0}
+.better{color:#00765f}
 .trip-plan{color:#244466;font-size:13px}
 header,fieldset,.days,.tools,.daily,.notes,.path{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
 header{justify-content:space-between}
