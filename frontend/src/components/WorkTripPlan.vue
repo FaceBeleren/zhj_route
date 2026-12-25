@@ -50,6 +50,7 @@
    <p v-if="options.road" class="warn">最多 {{pairCount}} 个有向点对。新道路和折线存入数据库，旧浏览器缓存仍可复用，缺少的折线按查看日期补算。缺少道路结果时停止计算。</p>
    <p v-else>直线距离仅用于试排。道路里程和道路耗时请切换到百度道路。</p>
   </template>
+  <button v-if="(running||testing)&&roadState&&['running','paused'].includes(roadState.state)" @click="pauseRoads">{{roadState.state==='paused'?'继续道路任务':'暂停道路任务'}}</button>
   <p v-if="running" role="status">{{progress}}</p>
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
@@ -246,7 +247,7 @@ async function runTest(){
  testing.value=true
  try{
   const days=await backtest(history.value,props.work.params,historyCar.value,props.stats.rows,draft.value,plan.value,
-   props.api,request.signal,msg=>{if(testRequest===request)testMessage.value=msg})
+   props.api,request.signal,msg=>{if(testRequest===request)testMessage.value=msg},undefined,j=>{if(testRequest===request)testMessage.value=roadStatus(j)})
   if(testRequest!==request)return
   historyDate.value='all'
   emit('save-plan',{...saved.value,replay:{key:testKey.value,days}})
@@ -270,7 +271,7 @@ async function checkWindows(){
   chosen.value=changes.value.map(c=>c.local.key)
   return !changes.value.length
  }catch{
-  notice.value='未能核对点位库，当前使用本机时间窗。'
+  notice.value='未能核对点位库，当前使用方案时间窗。'
   return false
  }finally{checking.value=false}
 }
@@ -281,6 +282,16 @@ function syncWindows(){
  notice.value='时间窗已应用，请重新计算并保存作业方案。'
 }
 onMounted(checkWindows)
+const roadState=ref(null)
+function roadStatus(job){
+ roadState.value=job
+ return '道路 '+job.total+' · 复用 '+job.reused+' · 新增 '+job.done+' · 失败 '+job.failed+' · 剩余 '+job.remaining
+}
+async function pauseRoads(){
+ const task=roadState.value
+ try{Object.assign(task,await props.api('/api/work-od/jobs/'+task.id+'?pause='+(task.state!=='paused'),{method:'PUT'}))}
+ catch(e){error.value=e.message}
+}
 let controller,worker
 function stop(){
  controller?.abort()
@@ -293,7 +304,7 @@ onBeforeUnmount(()=>{disposed=true;stop()})
 watch(signature,()=>{stop();date.value='';error.value=''})
 async function generate(){
  if(!await checkWindows()){
-  if(disposed||!window.confirm('尚未采用点位库的最新时间窗。确定仍按本机方案计算吗？'))return
+  if(disposed||!window.confirm('尚未采用点位库的最新时间窗。确定仍按当前方案计算吗？'))return
  }
  if(disposed||!draft.value)return
  stop()
@@ -305,7 +316,7 @@ async function generate(){
  try{
   const matrix=await costs(snapshot,props.api,request.signal,(n,total,online)=>{
    progress.value='道路点对 '+n+' / '+total+' · 本次补算 '+online
-  })
+  },undefined,j=>{if(controller===request)progress.value=roadStatus(j)})
   if(controller!==request)return
   progress.value='正在优化各趟顺序，按 30 天任务比较总成本…'
   worker=new Worker(new URL('../workRouteWorker.js',import.meta.url),{type:'module'})

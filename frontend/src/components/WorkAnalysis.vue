@@ -8,12 +8,12 @@
     <span class="stretch"></span>
     <select aria-label="选择作业版本" v-model="version">
      <option value="">从停车结论重新分析</option>
-     <option v-for="v in versions" :value="v.id" :key="v.id">{{v.name}} · {{new Date(v.time).toLocaleString()}}</option>
+     <option v-for="v in versions" :value="v.id" :key="v.id">{{v.local?"本机 · ":""}}{{v.auto?"自动保存 · ":""}}{{v.name}} · {{new Date(v.time).toLocaleString()}}</option>
     </select>
     <button :disabled="busy" @click="open(version)">打开</button>
     <button v-if="work" @click="download">导出 JSON</button>
-    <button class="primary" :disabled="busy || !work" @click="save">保存作业方案</button>
-    <button :disabled="busy||!work" @click="librarySource={work:clone(work)}">生成作业点位库</button>
+    <button  :disabled="busy || !work" @click="save()">保存作业方案</button>
+    <button class="primary" :disabled="busy||!work" @click="enterLibrary">{{knownLibrary?"进入作业点位库":"保存并生成作业点位库"}} →</button>
    </div>
    <p v-if="busy">正在处理…</p>
    <p v-if="error" role="alert">{{error}}</p>
@@ -24,7 +24,7 @@
      <details><summary>高级设置</summary>
       <label>同点连续停车合并间隔（分钟） <input type="number" min="0" max="240" :value="work.mergeMinutes" @change="setGap" /></label>
       <p>按车辆和班次日合并，日明细中可指定分开或合并。频次按有效统计日计算，排除整日、查询失败、缺少流水及不完整夜班不进入分母。</p>
-      <p>来源结论 {{work.sourceName}} · {{work.sourceId}}。方案保存在本站点的本机浏览器，每次保存新版本。</p>
+      <p>来源结论 {{work.sourceName}} · {{work.sourceId}}。自动保存进度，手动保存生成独立版本。</p>
      </details>
     </div>
    </template>
@@ -225,8 +225,8 @@ import WorkDayCompare from './WorkDayCompare.vue'
 import WorkTripPlan from './WorkTripPlan.vue'
 import WorkFrequencyCell from './WorkFrequencyCell.vue'
 import {historical,validSchedule} from '../workSchedule.js'
-import {computed,ref,watch,onMounted,nextTick} from 'vue'
-import {readPlan,listWork,saveWork,readWork} from '../parkingLibrary.js'
+import {computed,ref,watch,onMounted,nextTick,onBeforeUnmount} from 'vue'
+import {readPlan,listWork,saveWork,readWork,newId} from '../parkingLibrary.js'
 import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
 import {timelineTick} from '../parkingTimeline.js'
 import {newBin,restoreRules,ruleText} from '../workRules.js'
@@ -237,7 +237,7 @@ import {calendarNote} from '../routePatterns.js'
 import ParkingMap from './ParkingMap.vue'
 
 const librarySource=ref(null)
-const props=defineProps({sourceId:String,api:Function})
+const props=defineProps({openLibrary:Boolean,sourceId:String,api:Function})
 const emit=defineEmits(['back'])
 const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','路线优化对比','未来规划']
 const tab=ref(tabs[0]),work=ref(null),page=ref(),busy=ref(false),error=ref(''),message=ref('')
@@ -412,7 +412,18 @@ function setGap(e){
   e.target.value=work.value.mergeMinutes
   selected.value=''
 }
-watch(work,()=>{dirty.value=true},{deep:true,flush:'sync'})
+const knownLibrary=ref(false)
+let autoTimer,autoId='auto-'+newId()
+watch(work,()=>{
+  dirty.value=true
+  clearTimeout(autoTimer)
+  autoTimer=setTimeout(()=>{if(dirty.value&&!busy.value)save(true)},1800)
+},{deep:true,flush:'sync'})
+onBeforeUnmount(()=>clearTimeout(autoTimer))
+async function enterLibrary(){
+ if(!version.value||dirty.value){if(!await save())return}
+ librarySource.value={work:clone(work.value)}
+}
 function leave(){return !dirty.value || window.confirm('当前作业方案有未保存修改，确定离开？')}
 function back(){if(leave())emit('back')}
 async function refresh(){
@@ -444,26 +455,34 @@ async function open(id){
       data=prepareWork(plan,config)
     }
     focused.value=null;positionSearch.value='';detail.value=false
+    autoId='auto-'+newId()
+    knownLibrary.value=!!data.libraryId
+    props.api('/api/work-libraries').then(rows=>{
+      if(work.value?.sourceId===data.sourceId)knownLibrary.value=!!data.libraryId||rows.some(l=>String(l.route_id)===String(data.targetId||data.params.routeId)&&String(l.unit_id)===String(data.targetUnitId||data.params.unitId))
+    }).catch(()=>{})
     work.value=data;dayIndex.value=0;car.value=data.params.carCodes[0];tab.value=tabs[0]
     keyword.value='';missingOnly.value=false;dirty.value=false;version.value=id
-    message.value=id?'已打开本机版本':'已从停车结论生成，尚未保存'
+    message.value=id?'已打开作业版本':'已从归属结果生成，修改后自动保存'
   }catch(e){error.value=e.message}
   finally{busy.value=false}
 }
 const payload=()=>clone({work:work.value,result:stats.value})
-async function save(){
-  busy.value=true
+async function save(auto=false){
+  clearTimeout(autoTimer)
+  if(!auto){busy.value=true;autoId='auto-'+newId()}
   try{
-    const time=Date.now(),id=String(time)
-    const meta={time,id,sourceId:props.sourceId,name:work.value.name || work.value.sourceName}
+    const time=Date.now(),id=auto?autoId:newId()
+    const meta={time,id,auto,sourceId:props.sourceId,name:work.value.name || work.value.sourceName}
     const data=payload()
-    await saveWork(meta,{meta,...data})
+    const status=await saveWork(meta,{meta,...data})
+    if(auto&&id!==autoId)return
     version.value=id
     dirty.value=JSON.stringify(data.work)!==JSON.stringify(work.value)
-    message.value='已保存本机作业版本 · '+new Date(time).toLocaleString()
+    message.value=status+' · '+new Date(time).toLocaleString()
     await refresh()
+    return !dirty.value
   }catch(e){error.value='保存失败：'+e.message}
-  finally{busy.value=false}
+  finally{if(!auto)busy.value=false}
 }
 function download(){
   const a=document.createElement('a')
@@ -475,6 +494,7 @@ onMounted(async()=>{
   page.value.scrollIntoView({block:'start'})
   try{await refresh()}catch(e){error.value=e.message;return}
   await open(versions.value[0]?.id || '')
+  if(props.openLibrary&&work.value)await enterLibrary()
 })
 </script>
 <style scoped>

@@ -27,11 +27,16 @@
     </template>
    </template>
    <span class="grow"></span>
-   <select v-model="planId" aria-label="本机方案库">
-    <option value="">本机方案库（{{plans.length}}）</option>
-    <option v-for="s in plans" :key="s.id" :value="s.id">{{s.kind}} · {{s.name}} · {{new Date(s.time).toLocaleString()}}</option>
+   <details><summary style="cursor:pointer">历史版本（{{plans.length}}）</summary>
+   <label v-if="source"><input type="checkbox" v-model="allHistory">全部岗位</label>
+   <select v-model="planId" aria-label="历史版本">
+    <option value="">选择分析记录</option>
+    <option v-for="s in shownPlans" :key="s.id" :value="s.id">{{s.local?"仅本机 · ":""}}{{s.kind==="结论"?"点位归属结果":"草稿"}} · {{s.name}} {{s.endDate||""}} · {{new Date(s.time).toLocaleString()}}</option>
    </select>
-   <button :disabled="!planId || locked || saving" @click="restore">打开方案</button>
+   <button :disabled="!planId || locked || saving" @click="restore">打开记录</button>
+   <button :disabled="saving || locked" @click="migrate">迁移本机历史到数据库</button>
+   </details>
+   <button v-if="shownPlans.length" :disabled="saving||locked" @click="planId=shownPlans[0].id;restore()">继续最近一次分析 · {{shownPlans[0].name}}</button>
   </div>
   <template v-if="result">
    <div class="line">
@@ -39,7 +44,9 @@
     <button :disabled="!target?.undo.length || locked" @click="undo">撤销调整</button>
     <input v-model.trim="name" placeholder="方案名称（可选）" />
     <button :disabled="locked || saving || loading" @click="save(false)">保存分析草稿</button>
-    <button class="primary" :disabled="!target || locked || saving || loading" @click="save(true)">生成分析结论</button>
+    <button  :disabled="!target || locked || saving || loading" @click="save(true)">保存归属结果</button>
+    <button class="primary" :disabled="!target || locked || saving || loading" @click="save(true,true)">{{hasLibrary?'保存并进入作业点位库':'保存并生成作业点位库'}} →</button>
+    <button v-if="report" @click="emit('work',report.id)">进入作业分析 →</button>
     <button v-if="report" @click="showReport=!showReport">{{showReport?'收起':'查看'}}已存结论</button>
    </div>
    <p v-if="target && !target.rows.length" class="warn">没有加载到规划点，可改选岗位或新建分析点。</p>
@@ -47,8 +54,8 @@
    <p v-else-if="target">P 热点和 U 低频点均参与。半径内按直线距离建议，前两名距离过近留待确认。修改半径自动重算，保留人工调整。仅凭距离无法确认同一小区。</p>
    <p v-if="model?.review.length" class="warn">有 {{model.review.length}} 项调整无法匹配当前事件或点位，已暂停应用，请复核。<button @click="discard">清理失效调整</button></p>
   </template>
-  <p v-else>可从本机打开已有草稿或结论。新分析完成后可另选跨公司岗位，独立于来源流水。</p>
-  <p v-if="result">草稿和结论仅存于当前浏览器。可随时生成结论，待确认、未归属和非收运记录单列，不回写岗位。</p>
+  <p v-else>可从历史版本打开已有分析。新分析完成后可另选跨公司岗位，独立于来源流水。</p>
+  <p v-if="result">调整后自动保存草稿。归属结果记录每次停车对应的位置，待确认、未归属和非收运记录单列，不回写岗位。</p>
   <p v-if="message || (active && model)" style="min-height:20px" class="warn" role="status">{{message}}</p>
   <details v-if="target && (target.edits.points.length || model.review.length)">
    <summary>新增分析点与待复核调整</summary>
@@ -56,7 +63,7 @@
    <div v-for="key in model.review" :key="key" class="line">{{reviewLabel(key)}}</div>
   </details>
   <section v-if="report && showReport" class="report">
-   <div class="line"><strong>已保存的结论 · {{report.name}}</strong><button class="primary" @click="emit('work',report.id)">进入作业分析 →</button><button @click="download">导出完整方案 JSON</button></div>
+   <div class="line"><strong>停车归属结果 · {{report.name}}</strong><button @click="download">导出完整方案 JSON</button></div>
    <p>{{report.targetName}} · 统计整个分析期，含未逐日检查的记录。按事件去重，每个岗位点的停车天数按自然日去重。停车次数不等于收运次数。</p>
    <p>{{report.points.filter(p=>!p.added).length}} 个原岗位点，{{report.points.filter(p=>p.added).length}} 个新增点，{{report.points.filter(p=>!p.count).length}} 个暂无归属记录。{{report.records.length}} 条停车事件，其中人工补入 {{report.records.filter(i=>i.supplement).length}} 条。</p>
    <div class="line"><span v-for="s in ['auto','manual','pending','none','skip']" :key="s" :style="{color:states[s][1]}">{{states[s][0]}} {{report.counts[s]}} 次</span></div>
@@ -198,11 +205,11 @@ import {computed,nextTick,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import {parkingViewDay} from '../parkingViews.js'
 import {states,blankEdits,buildOwnership,validPoint,center,meters,moveEvents,conclusion,adjustLocations,mergeLocations} from '../parkingOwnership.js'
-import {listPlans,storePlan,readPlan} from '../parkingLibrary.js'
+import {listPlans,storePlan,readPlan,newId,migrateLocal} from '../parkingLibrary.js'
 
 const props=defineProps({api:Function,companies:Array,result:Object,sourcePoints:Array,sourceName:String,
   active:Boolean,locked:Boolean,snapshot:Function})
-const emit=defineEmits(['view','restore','day','work'])
+const emit=defineEmits(['view','restore','day','work','library'])
 const clone=v=>JSON.parse(JSON.stringify(v))
 const clock=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const mode=ref('source'),keyword=ref(''),company=ref(''),jobs=ref([]),job=ref('')
@@ -502,31 +509,65 @@ function apply(){
 }
 
 const plans=ref([]),planId=ref(''),saving=ref(false),report=ref(null),showReport=ref(false)
+const allHistory=ref(false),catalog=ref([])
+const shownPlans=computed(()=>plans.value.filter(m=>!source.value||allHistory.value||
+ (String(m.routeId)===String(source.value.routeId)&&String(m.unitId)===String(source.value.unitId)&&m.cars===source.value.carCodes.slice().sort().join('、'))||
+ (m.routeId==null&&source.value.carCodes.some(car=>m.name.includes(car)))))
+const hasLibrary=computed(()=>props.result?.library||catalog.value.some(l=>String(l.route_id)===String(targetId.value)&&String(l.unit_id)===String(target.value?.unitId)))
+async function migrate(){
+  if(!confirm('将本机停车分析和作业方案上传到共享数据库，保留本机原件。继续？'))return
+  saving.value=true
+  try{message.value=await migrateLocal(s=>message.value=s);await refresh()}
+  catch(e){message.value='迁移未完成，可重试。'+e.message}
+  finally{saving.value=false}
+}
 async function refresh(){
+  props.api('/api/work-libraries').then(rows=>catalog.value=rows).catch(()=>{})
   try {plans.value=(await listPlans()).sort((a,b)=>b.time-a.time)}
-  catch(e){message.value='无法读取浏览器方案库：'+e.message}
+  catch(e){message.value='无法读取分析记录：'+e.message}
 }
 refresh()
-async function save(final){
-  saving.value=true
+let timer,autoId='auto-'+newId(),generation=0
+watch(sourceKey,()=>{autoId='auto-'+newId();clearTimeout(timer)},{flush:'sync'})
+watch([()=>target.value?.edits,()=>target.value?.radius,()=>target.value?.gap,name,mode,job,()=>props.result],()=>{
+  generation++
+  clearTimeout(timer)
+  if(saving.value||!props.result)return
+  if(dirty.value)report.value=null
+  timer=setTimeout(()=>{if(!saving.value&&!props.locked&&!loading.value&&props.result)save(false,false,true)},1800)
+},{deep:false})
+onBeforeUnmount(()=>clearTimeout(timer))
+async function save(final,go=false,auto=false){
+  clearTimeout(timer)
+  if(!auto){generation++;saving.value=true}
+  const current=generation
   try {
-    const time=Date.now(),id=String(time)
+    const time=Date.now(),id=auto?autoId:newId()
     const title=name.value || source.value.carCodes.join('、')+' '+source.value.startDate+' '+(target.value?.name || '')
-    const meta={time,id,name:title,kind:final?'结论':'草稿'}
+    const meta={time,id,auto,name:title,unitId:source.value.unitId,routeId:source.value.routeId,cars:source.value.carCodes.slice().sort().join('、'),startDate:source.value.startDate,endDate:source.value.endDate,kind:final?'结论':'草稿'}
     const summary=final?{...conclusion(model.value),targetId:targetId.value,targetName:target.value.name,name:title,failed:props.result.failedVehicleDays,id}:null
     const data=clone({meta,summary,source:props.snapshot(),ownership:{mode:mode.value,keyword:keyword.value,
       company:company.value,jobs:jobs.value,job:job.value,cache:cache.value,key:sourceKey.value,name:name.value}})
-    await storePlan(meta,data)
+    const status=await storePlan(meta,data)
+    if(current!==generation)return
+    if(auto){
+      dirty.value=false
+      message.value='草稿 · '+status
+      await refresh()
+      return
+    }
     dirty.value=false;report.value=summary;showReport.value=final;planId.value=id
-    message.value='已保存'+meta.kind+'到本机当前浏览器。再次保存会生成新版本，不修改正式岗位。'
+    message.value=status
+    if(go)emit('library',id)
     await refresh()
   } catch(e){message.value='保存失败，请保留当前页面：'+e.message}
-  finally{saving.value=false}
+  finally{if(!auto)saving.value=false}
 }
 async function restore(){
   if (dirty.value && !confirm('当前调整尚未保存，确定打开其他方案？')) return
   saving.value=true
   try {
+    clearTimeout(timer);generation++
     const data=await readPlan(planId.value)
     const o=data.ownership
     request++;loading.value=false
@@ -535,7 +576,7 @@ async function restore(){
     emit('restore',data.source)
     await nextTick()
     report.value=data.summary;showReport.value=!!data.summary;dirty.value=false
-    message.value='已打开本机快照，可继续调整并另存新版本。'
+    message.value='已打开历史版本，可继续调整并另存新版本。'
   } catch(e){message.value='打开失败：'+e.message}
   finally{saving.value=false}
 }

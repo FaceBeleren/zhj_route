@@ -53,6 +53,10 @@ public class WorkLibraryService {
         if(route.isEmpty()) route=params.path("routeId").asText("");
         if(unit.isEmpty() && route.equals(params.path("routeId").asText())) unit=params.path("unitId").asText("");
         check(!unit.isEmpty() && !route.isEmpty(),"缺少目标项目公司或岗位");
+        if(!snapshot.path("separate").asBoolean()){
+            List<String> existingIds=db.queryForList("SELECT id FROM zhj_work_library WHERE unit_id=? AND route_id=? ORDER BY created_at ASC,id LIMIT 1 FOR UPDATE",String.class,unit,route);
+            if(!existingIds.isEmpty())return get(existingIds.get(0)).put("reused",true);
+        }
         String start=params.path("startDate").asText(),end=params.path("endDate").asText();
         try { check(!LocalDate.parse(start).isAfter(LocalDate.parse(end)),"日期范围无效"); }
         catch(java.time.DateTimeException e) { throw new IllegalArgumentException("作业日期无效"); }
@@ -74,6 +78,31 @@ public class WorkLibraryService {
             batch.add(new Object[]{UUID.randomUUID().toString(),id,batch.size()+1,p.toString(),settings.toString()});
         }
         db.batchUpdate("INSERT INTO zhj_work_point(id,library_id,seq_no,source_json,settings_json) VALUES(?,?,?,?,?)",batch);
+        return get(id);
+    }
+
+    @Transactional
+    public JsonNode append(String id,JsonNode body){
+        Map<String,Object> row=db.queryForMap("SELECT unit_id,route_id FROM zhj_work_library WHERE id=? FOR UPDATE",id);
+        JsonNode work=body.path("work"),params=work.path("params");
+        String route=work.path("targetId").asText(""),unit=work.path("targetUnitId").asText("");
+        if(route.isEmpty())route=params.path("routeId").asText("");
+        if(unit.isEmpty()&&route.equals(params.path("routeId").asText()))unit=params.path("unitId").asText("");
+        check(route.equals(row.get("route_id"))&&unit.equals(row.get("unit_id")),"岗位不一致");
+        List<ObjectNode> candidates=generate(work);
+        if(!body.has("indices"))return json.valueToTree(candidates);
+        int seq=db.queryForObject("SELECT COALESCE(MAX(seq_no),0) FROM zhj_work_point WHERE library_id=?",Integer.class,id);
+        check(seq==body.path("last").asInt(-1),"点位库已更新，请重新预览");
+        Set<Integer> seen=new HashSet<>();
+        for(JsonNode n:body.path("indices")){
+            int i=n.asInt(-1);
+            check(i>=0 && i<candidates.size() && seen.add(i),"新增位置无效");
+            ObjectNode candidate=candidates.get(i);
+            JsonNode settings=candidate.remove("settings");
+            validate(settings);
+            db.update("INSERT INTO zhj_work_point(id,library_id,seq_no,source_json,settings_json) VALUES(?,?,?,?,?)",
+                UUID.randomUUID().toString(),id,++seq,candidate.toString(),settings.toString());
+        }
         return get(id);
     }
 
@@ -159,6 +188,7 @@ public class WorkLibraryService {
                         source.put("allocation",preset?"默认 660L × 6":total==0?"未配置":locations.size()>1?"按位置平分":"沿用岗位");
                     }
                 }
+                if(parent!=null && parent.path("schedule").isObject())settings.set("schedule",parent.get("schedule"));
                 result.add(source);
             }
         });
@@ -196,12 +226,28 @@ public class WorkLibraryService {
     }
 
     @Transactional
+    public JsonNode batch(String id,JsonNode rows){
+        check(rows.isArray() && rows.size()>0 && rows.size()<=5000,"批量修改数量无效");
+        Set<String> ids=new HashSet<>();
+        for(JsonNode row:rows){
+            String point=row.path("id").asText();
+            check(ids.add(point),"点位重复");
+            updateOne(id,point,row);
+        }
+        return get(id);
+    }
+
+    @Transactional
     public JsonNode update(String id,String point,JsonNode body){
+        updateOne(id,point,body);
+        return get(id);
+    }
+
+    private void updateOne(String id,String point,JsonNode body){
         JsonNode s=body.path("settings");
         validate(s);
         int changed=db.update("UPDATE zhj_work_point SET settings_json=?,revision=revision+1 WHERE library_id=? AND id=? AND revision=?",
             s.toString(),id,point,body.path("revision").asInt());
         check(changed==1,"该位置已被其他人修改，请重新打开点位库");
-        return get(id);
     }
 }

@@ -7,13 +7,22 @@
    </select>
    <span class="muted">固定首末站、趟次和辅助停靠，只调整趟内收运顺序。</span>
    <span class="fill"></span>
-   <button v-if="busy" @click="stop">停止计算</button>
+   <button v-if="busy" @click="stop">{{job?'退出等待（道路继续在后台准备）':'停止计算'}}</button>
    <template v-else>
     <button v-if="current" class="primary" :disabled="!!current.error" @click="run([current])">{{result?'重新优化当天':'优化当天'}}</button>
     <button :class="{primary:!current}" :disabled="!valid.length" @click="run(valid)">逐日优化全周期</button>
    </template>
   </header>
-  <p v-if="progress" role="status">{{progress}}</p>
+  <div v-if="job" class="bar" role="status">
+   <strong>{{job.state==='paused'?'道路准备已暂停':job.state==='running'?'后台准备道路':'道路准备结束'}}</strong>
+   <progress :value="job.reused+job.done" :max="job.total||1"></progress>
+   共 {{job.total}} 对 · 已复用 {{job.reused}} · 新增 {{job.done}} · 失败 {{job.failed}} · 剩余 {{job.remaining}}
+   <span v-if="job.eta&&job.state==='running'">约 {{Math.ceil(job.eta/60)}} 分钟</span>
+   <button v-if="['running','paused'].includes(job.state)" @click="pauseJob">{{job.state==='paused'?'继续准备':'暂停道路任务'}}</button>
+   <span v-if="job.state==='running'" class="muted">可关闭页面，返回后再点同一优化按钮接续调序。</span>
+  </div>
+  <small v-if="roadSummary&&!busy">{{roadSummary}}</small>
+  <p v-if="progress"   role="status">{{progress}}</p>
   <p v-if="error" role="alert">{{error}}</p>
   <div class="dates">
    <button :class="{active:!current}" @click="date=''">全周期</button>
@@ -34,7 +43,7 @@
     <summary>计算说明</summary>
     <p>优化前后按作业点位库坐标和相同的百度道路距离比较，范围为首站离开到末站到达。GPS 按这一时段的采样点计算，单独展示有效天数。</p>
     <p>从当天顺序尝试移位、交换和区间反转，沿用历史停靠时长。候选需满足固定趟次、趟内首末及时间窗，预计等待和结束时间不能增加。未校验载重、出入口。无改善时保留原顺序。</p>
-    <p>全周期只合计已成功计算的日期。点击上方“保存作业方案”保留结果。</p>
+    <p>全周期只合计已成功计算的日期。结果会自动保存，点击“保存作业方案”可另存一个版本。</p>
    </details>
    <button v-if="current&&!current.error" @click="emit('open-day',current.day,car,false)">查看当天 GPS</button>
   </div>
@@ -110,23 +119,35 @@ const result=computed(()=>current.value?.result)
 const summary=computed(()=>dailySummary(current.value?[current.value]:days.value))
 const km=m=>Number.isFinite(m)?(m/1000).toFixed(3)+' km':'—'
 const status=r=>[r.after<r.before?'已缩短':'保留原顺序',r.incomplete?'部分候选道路缺失':'',...r.issues,r.note].filter(Boolean).join(' · ')
+const job=ref(null),roadSummary=ref('')
+async function pauseJob(){
+ const id=job.value.id
+ try{
+  const result=await props.api('/api/work-od/jobs/'+id+'?pause='+(job.value.state!=='paused'),{method:'PUT'})
+  if(job.value?.id===id)Object.assign(job.value,result)
+ }catch(e){error.value=e.message}
+}
 let request,mapRequest
 function stop(){
  request?.abort()
- request=null;busy.value=false;progress.value=''
+ request=null;busy.value=false;progress.value='';job.value=null
 }
 async function run(batch){
- stop()
+ stop();roadSummary.value=''
  if(batch.length>1)date.value=''
  const controller=request=new AbortController()
  busy.value=true;error.value=''
  const saved={...props.work.dayComparison}
  try{
   await compareDays(batch,props.work.params,car.value,props.api,controller.signal,
-   msg=>{if(request===controller)progress.value=msg},(d,result)=>{
+   msg=>{if(request===controller){progress.value=msg;if(msg.startsWith('调序'))job.value=null}},(d,result)=>{
     if(request!==controller)return
     saved[d.key]={signature:d.signature,result}
     emit('save',{...saved})
+   },undefined,state=>{
+    if(request!==controller)return
+    job.value=state
+    if(['done','partial'].includes(state.state))roadSummary.value='上次计算 · 道路 '+state.total+' 对，数据库复用 '+state.reused+'，新增 '+state.done+'，失败 '+state.failed
    })
  }catch(e){if(request===controller)error.value=e.message}
  finally{if(request===controller)stop()}

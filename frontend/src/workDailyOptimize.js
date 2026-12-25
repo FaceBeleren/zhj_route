@@ -130,9 +130,9 @@ export function optimizeDay(stops,matrix){
   issues:after.issues,incomplete}
 }
 
-export async function compareDays(days,params,car,api,signal,progress,save,openCache){
+export async function compareDays(days,params,car,api,signal,progress,save,openCache,onJob){
  const pairs=dailyPairs(days)
- const matrix=await edgeCosts(pairs,true,0,api,signal,(n,total)=>progress('读取百度道路 '+n+' / '+total),openCache,true)
+ const matrix=await edgeCosts(pairs,true,0,api,signal,(n,total)=>progress('读取百度道路 '+n+' / '+total),openCache,true,onJob)
  let index=0
  for(const d of days){
   signal.throwIfAborted()

@@ -25,6 +25,12 @@ public class WorkLibraryController {
     @GetMapping("/{id}/snapshot")
     public JsonNode snapshot(@PathVariable String id) { return service.snapshot(id); }
 
+    @PutMapping("/{id}/points")
+    public JsonNode batch(@PathVariable String id,@RequestBody JsonNode rows){return service.batch(id,rows);}
+
+    @PostMapping("/{id}/append")
+    public JsonNode append(@PathVariable String id,@RequestBody JsonNode body){return service.append(id,body);}
+
     @PutMapping("/{id}/points/{point}")
     public JsonNode update(@PathVariable String id, @PathVariable String point, @RequestBody JsonNode body) {
         return service.update(id,point,body);

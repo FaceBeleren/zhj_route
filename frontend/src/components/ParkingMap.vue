@@ -147,7 +147,7 @@ async function draw(){
   status.value=props.sequence?'点击编号查看访问明细':props.ownership?'点击绿色方块查看下属位置，点击圆点调整归属':props.activeEvent?'紫色标记为选中停车；橙色为聚合中心':'点击热点查看停车明细';
  }catch(e){ if(!disposed){ready.value=false;status.value='底图加载失败，显示坐标预览'} }
 }
-watch(()=>[props.groups,props.plan,props.raw,props.selected,props.radius,props.activeEvent,props.excluded,props.links,props.parentKey,props.track,props.checked],draw)
+watch(()=>[props.groups,props.plan,props.raw,props.selected,props.radius,props.activeEvent,props.excluded,props.links,props.parentKey,props.track,props.checked,props.editable],draw)
 onMounted(async()=>{await draw();fit()});onBeforeUnmount(()=>{disposed=true;generation++;map?.clearOverlays()})
 function loadBaiduMap() {
   if (window.BMap) return Promise.resolve(window.BMap)

@@ -50,7 +50,7 @@ export function trackLength(points,start,end){
  return {gps:distance}
 }
 
-export async function backtest(history,params,car,rows,draft,plan,api,signal,progress=()=>{},openCache){
+export async function backtest(history,params,car,rows,draft,plan,api,signal,progress=()=>{},openCache,onJob){
  const points=new Map(rows.map(r=>[r.key,r]))
  const edges=new Map(),prepared=[]
  const days=[]
@@ -78,7 +78,7 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
   prepared.push({row,paths})
  }
  const matrix=await edgeCosts([...edges.values()],true,0,api,signal,
-  (n,total)=>progress('道路点对 '+n+' / '+total),openCache,true)
+  (n,total)=>progress('道路点对 '+n+' / '+total),openCache,true,onJob)
  const tracks=new Map()
  const load=day=>{
   const {unitId,routeId}=params

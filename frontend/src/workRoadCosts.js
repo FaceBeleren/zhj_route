@@ -33,29 +33,70 @@ const pairData=(a,b)=>({
 const post=(api,endpoint,data,signal,geometry)=>api('/api/work-od/'+endpoint+'?geometry='+geometry,{
  method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify(data)
 })
-async function lookup(edges,api,signal,geometry){
+async function lookup(edges,api,signal,geometry,progress=()=>{}){
  const found=new Map(),batch=geometry?40:400
- for(let i=0;i<edges.length;i+=batch){
-  signal?.throwIfAborted()
-  const group=edges.slice(i,i+batch)
-  const rows=await post(api,'cached',group.map(([a,b])=>pairData(a,b)),signal,geometry)
-  if(!Array.isArray(rows)||rows.length!==group.length)throw Error('数据库道路缓存响应不完整')
-  rows.forEach((r,j)=>{if(r)found.set(edgeId(...group[j]),r)})
+ let cursor=0,read=0
+ async function load(){
+  while(cursor<edges.length){
+   signal?.throwIfAborted()
+   const group=edges.slice(cursor,cursor+batch)
+   cursor+=batch
+   const rows=await post(api,'cached',group.map(([a,b])=>pairData(a,b)),signal,geometry)
+   if(!Array.isArray(rows)||rows.length!==group.length)throw Error('数据库道路缓存响应不完整')
+   rows.forEach((r,j)=>{if(r)found.set(edgeId(...group[j]),r)})
+   read+=group.length
+   progress(read,edges.length,0)
+  }
  }
+ await Promise.all(Array.from({length:geometry?1:3},load))
  return found
 }
 const validCost=r=>Number.isFinite(r?.meters)&&r.meters>0&&Number.isFinite(r.seconds)&&r.seconds>0
 
-// 新点对由后端写入独立的道路表。浏览器旧版只有距离和耗时，缺图时按执行日补全。
-export async function costs(draft,api,signal,progress=()=>{},openCache=cache){
- return edgeCosts(pairs(draft),draft.options.road,draft.speed,api,signal,progress,openCache)
+
+// 不把浏览器旧版的纯距离当成带折线的共享道路。相同坐标的同向点对只提交一次。
+export async function prepareRoads(edges,api,signal,notify){
+ const unique=new Map()
+ for(const [a,b] of edges)if(coord(a)!==coord(b))unique.set(edgeId(a,b),pairData(a,b))
+ if(!unique.size)return
+ let job=await post(api,'jobs',[...unique.values()],signal,false)
+ const start=Date.now(),base=job.done
+ while(true){
+  signal?.throwIfAborted()
+  const remaining=job.total-job.reused-job.done-job.failed
+  const eta=job.done>base?Math.ceil(remaining*(Date.now()-start)/(job.done-base)/1000):null
+  notify({...job,remaining,eta})
+  if(job.state==='error')throw Error('道路准备中断，已保存成功的点对。请检查百度服务后重新启动。')
+  if(job.state==='done'||job.state==='partial')return job
+  if(!['paused','running'].includes(job.state))throw Error('无法取得道路任务状态')
+  await new Promise(resolve=>setTimeout(resolve,1100))
+  signal?.throwIfAborted()
+  job=await api('/api/work-od/jobs/'+job.id,{signal})
+ }
 }
 
-export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCache=cache,allowMissing=false){
+// 新点对由后端写入独立的道路表。浏览器旧版只有距离和耗时，缺图时按执行日补全。
+export async function costs(draft,api,signal,progress=()=>{},openCache=cache,onJob){
+ return edgeCosts(pairs(draft),draft.options.road,draft.speed,api,signal,progress,openCache,false,onJob)
+}
+
+export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCache=cache,allowMissing=false,onJob){
  const matrix={}
- const saved=road?await lookup(all,api,signal,false):new Map()
+ const unique=road&&onJob?[...new Map(all.filter(([a,b])=>coord(a)!==coord(b)).map(edge=>[edgeId(...edge),edge])).values()]:all
+ const saved=road?await lookup(unique,api,signal,false,onJob?progress:undefined):new Map()
+ if(road&&onJob){
+  const missing=unique.filter(edge=>!validCost(saved.get(edgeId(...edge))))
+  if(missing.length){
+   // 全量坐标确定稳定任务 ID，断开后再次提交可接回正在运行或暂停的任务。
+   const job=await prepareRoads(unique,api,signal,onJob)
+   if(job?.failed&&!allowMissing)throw Error('部分道路获取失败，请重试')
+   for(const [id,result] of await lookup(missing,api,signal,false))saved.set(id,result)
+  }else{
+   onJob({state:'done',total:unique.length,reused:unique.length,done:0,failed:0,remaining:0})
+  }
+ }
  let legacy=new Map()
- if(road){
+ if(road&&(!onJob||saved.size<unique.length)){
   let db
   try{db=await openCache();legacy=await db.read()}catch{ /* 禁用浏览器存储时仍可查库 */ }
   finally{db?.close()}
@@ -68,6 +109,7 @@ export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCa
   if(road&&length>0){
    cost=saved.get(id)||legacy.get(id)
    if(!validCost(cost)){
+    if(onJob&&allowMissing){progress(++finished,all.length,online);continue}
     try{
      cost=await post(api,'resolve',pairData(a,b),signal,false)
     }catch(e){

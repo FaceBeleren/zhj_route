@@ -1,5 +1,5 @@
 <template>
- <WorkAnalysis v-if="workId" :source-id="workId" :api="api" @back="workId=''" />
+ <WorkAnalysis v-if="workId" :source-id="workId" :open-library="toLibrary" :api="api" @back="workId=''" />
  <div v-show="!workId" class="parking-analysis">
   <section class="panel parking-filter">
    <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || (!routeId && !companyOnly) || !selectedCars.length || !dateValid || (matchMode && !libraryId)" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
@@ -11,13 +11,14 @@
    </div>
    <p v-if="companyOnly" class="parking-note">按该公司所有岗位流水列车，默认不勾选。仅岗位执行时段取所选车在该公司各流水时段的并集。分析后可另选蒙层。</p>
    <div class="parking-buttons">
-    <label><input type="checkbox" v-model="matchMode" :disabled="busy" @change="invalidate();loadLibraries()"> 匹配已有作业点位库</label>
+    <label><input type="checkbox" v-model="matchMode" :disabled="busy" @change="invalidate();loadLibraries(false)"> 匹配已有作业点位库</label>
     <template v-if="matchMode">
      <select aria-label="作业点位库" v-model="libraryId" :disabled="busy" @change="invalidate">
       <option value="">选择点位库</option><option v-for="l in libraries" :value="l.id" :key="l.id">{{l.name}} · {{l.cars}} · {{l.date_start}} 至 {{l.date_end}}</option>
      </select>
      <small>{{libraryError || '按库内半径逐条匹配，标黑范围最多 15 米。仅剩余停车使用下方聚合半径、天数和次数门槛。'}}</small>
     </template>
+   <small v-if="!matchMode&&libraryError">{{libraryError}}</small>
    </div>
    <div class="parking-vehicles"><div><strong>执行车辆<ParameterHelp name="执行车辆" text="按所选公司、岗位和日期的真实流水列出执行车辆，支持单选、多选，默认全选；替班车有对应流水时也会列出。次数与天数统计只使用勾选车辆。" /></strong><span>根据来源和日期查询执行流水，支持单选、多选</span><button class="secondary" :disabled="busy || loading" @click="selectedCars=vehicles.map(v=>v.carCode);invalidate()">全选</button><button class="secondary" :disabled="busy || loading" @click="selectedCars=[];invalidate()">清空</button></div><label v-for="v in vehicles" :key="v.carCode"><input v-model="selectedCars" type="checkbox" :value="v.carCode" :disabled="busy || loading" @change="invalidate" /><b>{{v.carCode}}</b><small>{{v.recordCount}}条流水 · {{v.activeDays}}个执行日</small></label><p v-if="!vehicles.length">{{loading?'正在读取执行车辆…':'选择岗位和有效日期后显示执行车辆'}}</p></div>
    <div class="parking-fields parking-parameters">
@@ -78,7 +79,7 @@
   <p v-if="suspended && !busy && !result" class="parking-error">上次分析有未保存的调整。<button @click="restore(suspended)">回到上次分析</button></p>
   <ParkingOwnership ref="ownership" :api="api" :companies="companies" :result="result" :source-points="planPoints"
    :source-name="sourceName" :locked="busy || loading || recalculating" :active="viewMode==='ownership'" :snapshot="snapshot"
-   @work="workId=$event" @view="switchView" @restore="restore" @day="openDate" />
+   @work="toLibrary=false;workId=$event" @library="toLibrary=true;workId=$event" @view="switchView" @restore="restore" @day="openDate" />
   <template v-if="result">
    <template v-if="viewMode!=='ownership'">
    <div class="parking-results">
@@ -139,15 +140,27 @@
 <script setup>
 import {matchWorkLibrary} from '../workMatching.js'
 const matchMode=ref(false),libraryId=ref(''),libraries=ref([]),libraryError=ref('')
-async function loadLibraries(){
- if(!matchMode.value)return
+let libraryRequest=0
+function clearMatch(){
+ libraryRequest++
+ matchMode.value=false;libraryId.value='';libraryError.value=''
+}
+async function loadLibraries(automatic=false){
+ const req=++libraryRequest
+ if(!automatic&&!matchMode.value)return
  try{
   const list=await props.api('/api/work-libraries')
-  if(busy.value)return
+  if(busy.value||req!==libraryRequest)return
   libraries.value=list
+  const same=list.filter(l=>String(l.unit_id)===String(unitId.value)&&String(l.route_id)===String(routeId.value))
+  if(automatic){
+   if(same.length===1){libraryId.value=same[0].id;matchMode.value=true}
+   else if(same.length>1){matchMode.value=true;libraryError.value='该岗位有多个库，请选择本次使用的库。'}
+   return
+  }
   libraryError.value=list.length?'':'暂无作业点位库，请先从已保存的作业方案生成。'
-  if(!list.some(l=>l.id===libraryId.value))libraryId.value=list.length===1?list[0].id:''
- }catch(e){libraryError.value=e.message}
+  if(!list.some(l=>l.id===libraryId.value))libraryId.value=same.length===1?same[0].id:''
+ }catch(e){if(req===libraryRequest)libraryError.value=e.message}
 }
 import { computed, watch, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import WorkAnalysis from './WorkAnalysis.vue'
@@ -157,7 +170,7 @@ import ParameterHelp from './ParameterHelp.vue'
 import ParkingTimeline from './ParkingTimeline.vue'
 import { parkingViewEvents, parkingDateRows, parkingViewDay } from '../parkingViews.js'
 import { clockMinutes } from '../parkingTimeline.js'
-const workId=ref('')
+const workId=ref(''),toLibrary=ref(false)
 const viewMode=ref('hotspot'),selectedDate=ref(''),showExcluded=ref(false)
 const exclusionRules=ref([]), recalculating=ref(false), exclusionError=ref(''), hotspotExclusionDay=ref('')
 const excludedDates=computed(()=>new Set(exclusionRules.value.map(rule=>rule.date).filter(Boolean)))
@@ -190,6 +203,7 @@ function snapshot(){
   jobs:jobs.value,vehicles:vehicles.value,view:viewMode.value,date:selectedDate.value,selected:selectedId.value,showExcluded:showExcluded.value}
 }
 function restore(data){
+ libraryRequest++
  const lib=data.task.result.library
  matchMode.value=!!lib;libraryId.value=lib?.id||''
  if(lib){libraries.value=[lib];loadLibraries()}
@@ -233,6 +247,8 @@ const dailyTimeHint=computed(()=>{
 })
 function resetDailyTime(){form.dailyStart='';form.dailyEnd=''}
 function jobChanged(){
+ clearMatch()
+ if(routeId.value)loadLibraries(true)
  const shift=configuredShift.value
  form.dailyStart=shift?.start || '';form.dailyEnd=shift?.end || ''
  return loadVehicles()
@@ -358,8 +374,9 @@ const suspended=ref(null)
 function invalidate(){
  if(result.value && ownership.value?.dirty) suspended.value=snapshot()
  baseline.value=null;resetExclusions();task.value=null; selectedId.value='';selectedDate.value=''; error.value='' }
-function clearCompany(){ invalidate();resetDailyTime();version++;unitId.value='';sourceChoice.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false }
+function clearCompany(){ clearMatch();invalidate();resetDailyTime();version++;unitId.value='';sourceChoice.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[];loading.value=false }
 async function companyChanged(){
+ clearMatch()
  resetDailyTime()
  invalidate();const run=++version;sourceChoice.value='';jobs.value=[];vehicles.value=[];selectedCars.value=[];planPoints.value=[]
  if(!unitId.value)return
