@@ -5,10 +5,10 @@
    <div v-for="[date,reason] in excluded" :key="date" class="excluded">
     <button :class="{selected:day===date}" @click="$emit('select',date)">{{date}}</button>
     <span>{{reason}}</span>
-    <WorkStartRepair :item="reviews.find(r=>r.day===date)" :api="api" :params="params" :busy="busy" @change="$emit('repair',$event)"/>
+    <WorkGpsReview :item="reviews.find(r=>r.day===date)" :api="api" :params="params" :busy="busy" @change="$emit('repair',$event)"/>
    </div>
   </details>
-  <WorkStartRepair v-for="r in reviews.filter(r=>r.patch&&(!day||r.day===day))" :key="r.id"
+  <WorkGpsReview v-for="r in reviews.filter(r=>r.patch&&(!day||r.day===day))" :key="r.id"
    :item="r" :api="api" :params="params" :busy="busy" @change="$emit('repair',$event)"/>
   <template v-if="count">
    <div class="caption">{{day||'全周期'}} · 两组对比均采用 {{count}} 个有效作业日<span v-if="gpsCaption(data)"> · {{gpsCaption(data)}}</span></div>
@@ -28,7 +28,7 @@
 <script setup>
 import {computed} from 'vue'
 import {gpsCaption,mileageChange} from '../workGpsMileage.js'
-import WorkStartRepair from './WorkStartRepair.vue'
+import WorkGpsReview from './WorkGpsReview.vue'
 const props=defineProps({excluded:Map,day:String,data:Object,reviews:{type:Array,default:()=>[]},params:Object,api:Function,busy:Boolean})
 defineEmits(['select','repair'])
 const count=computed(()=>props.data.gpsDays)

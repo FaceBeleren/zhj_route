@@ -94,7 +94,7 @@
 </template>
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
-import {reviewStarts,reviewedRows} from '../workCircuit.js'
+import {gpsReviews,reviewedRows} from '../workCircuit.js'
 import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {circuitDays,circuitOptions,circuitRule} from '../workCircuit.js'
@@ -117,7 +117,7 @@ const rawDays=computed(()=>inputs.value.map(d=>{
  const saved=props.work.dayComparison?.[d.key]
  return {...d,result:saved?.signature===d.signature?saved.result:null}
 }))
-const reviews=computed(()=>reviewStarts(rawDays.value,inputs.value,car.value,props.work.gpsRepairs))
+const reviews=computed(()=>gpsReviews(rawDays.value,inputs.value,car.value,props.work.gpsRepairs))
 const days=computed(()=>reviewedRows(rawDays.value,reviews.value))
 const missing=computed(()=>excludedMileage(days.value))
 const visible=computed(()=>days.value.filter(d=>!missing.value.has(d.day)))

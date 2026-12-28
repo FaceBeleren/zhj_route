@@ -4,12 +4,12 @@ import {defaults} from './workRouteDraft.js'
 import {validPoint,meters} from './parkingOwnership.js'
 import {parkingDay} from './parkingTimeline.js'
 import {samplesOf} from './workGpsPlayback.js'
-import {gpsMileage} from './workGpsMileage.js'
+import {gpsMileage,gpsSummary} from './workGpsMileage.js'
 
 import {edgeCosts} from './workRoadCosts.js'
 
 const hour=3600000
-export const circuitRule='从车队出发，末趟卸料后返回车队。缺失的首末站按所选场站补齐，仅用于道路测算。GPS 在首站前 3 小时、尾站后 4 小时内核实出车和首次回场（150 米），缺失的末趟卸料需在回场前经过处理厂附近（300 米）。未核实则不计全天 GPS。'
+export const circuitRule='从车队出发，末趟卸料后返回车队。缺失的首末站按所选场站补齐，仅用于道路测算。GPS 在首站前 3 小时、尾站后 4 小时内核实出车和首次回场（150 米），缺失的末趟卸料需在回场前经过处理厂附近（300 米）。首次回场前未识别末趟卸料时，另查回场当日后续的车队至处理厂往返。人工确认后分段累计，不计停场间隔。'
 export function circuitOptions(work,stats){
  const result=defaults(work,stats)
  const saved=work.tripPlan?.options
@@ -51,6 +51,43 @@ export function circuitDays(work,stats,car,options=circuitOptions(work,stats)){
  })
 }
 
+// 只取回场当日的完整往返。车队内连续定位取最后一次作为出发，第一次重新入场即结束。
+export function dumpReturns(points,c,end){
+ const trips=[]
+ let start=null,arrival=null,departure=null
+ const date=parkingDay(end)
+ for(const p of samplesOf(points)){
+  if(p.time<end||parkingDay(p.time)!==date)continue
+  if(meters(p,c.last)<=150){
+   if(arrival!=null)trips.push({start,arrival,departure,end:p.time})
+   start=p.time
+   arrival=departure=null
+  }else if(start!=null&&meters(p,c.dump)<=300){
+   arrival??=p.time
+   departure=p.time
+  }
+ }
+ return trips
+}
+
+export async function previewReturn(item,trip,load,api,signal,openCache){
+ const {start,end,circuit}=item
+ const points=[]
+ for(let d=Date.parse(parkingDay(start));d<=Date.parse(parkingDay(end));d+=24*hour){
+  points.push(...(await load(new Date(d).toISOString().slice(0,10))).points)
+ }
+ signal.throwIfAborted()
+ if(!dumpReturns(points,circuit,end).some(t=>sameTrip(t,trip)))throw Error('往返定位已变化，请重新回测')
+ const main=await gpsMileage(points,start,end,api,signal,openCache)
+ if(!Number.isFinite(main.gps))throw Error('首次回场前：'+main.note)
+ const extra=await gpsMileage(points,trip.start,trip.end,api,signal,openCache)
+ if(!Number.isFinite(extra.gps))throw Error('处理厂往返：'+extra.note)
+ return {gps:main.gps+extra.gps,...gpsSummary([main,extra]),
+  returnTrip:{...trip,main:main.gps,distance:extra.gps},
+  note:['已确认回场后处理厂往返 '+(extra.gps/1000).toFixed(3)+' km',main.note,extra.note].filter(Boolean).join(' · ')}
+}
+const sameTrip=(a,b)=>b&&['start','arrival','departure','end'].every(k=>a[k]===b[k])
+
 // 只核对当前班次前后有限时间内的轨迹。首次回场即结束，不借用下一班次的卸料。
 export async function circuitGps(c,load,api,signal,openCache,repairStart=false){
  const start=c.from-3*hour,end=c.to+4*hour
@@ -80,24 +117,31 @@ export async function circuitGps(c,load,api,signal,openCache,repairStart=false){
    startRepair:{first,distance},note:['人工核实出车段，百度补算 '+(distance/1000).toFixed(3)+' km',rest.note].filter(Boolean).join(' · ')}
  }
  if(!a||!b)return {...coverage,gps:null,note:'未识别'+(!a?'出车':'回场')+'定位，仅比较道路里程'}
- if(!hit)return {...coverage,gps:null,note:'回场前未核实末趟卸料，按指定场站测算道路'}
+ if(!hit){
+  const returns=dumpReturns(points,c,b.time)
+  return {...coverage,gps:null,returns,note:returns.length?'回场后发现处理厂往返，待核实':'回场前未核实末趟卸料，按指定场站测算道路'}
+ }
  return {...coverage,...await gpsMileage(points,a.time,b.time,api,signal,openCache)}
 }
 
 // 以车辆、作业日和本次作业边界隔离确认结果，原始计算结果保留，撤销时直接恢复。
-export function reviewStarts(rows,history,car,repairs={}){
+export function gpsReviews(rows,history,car,repairs={}){
  const circuits=new Map(history.map(d=>[d.day,d.circuit]))
  const reviews=[]
  for(const row of rows){
   const r='result' in row?row.result:row
   const c=circuits.get(row.day)
-  if(!c||!r||r.gpsStart||!r.gpsEnd||!r.dumpVerified||Number.isFinite(r.gps)||
+  const late=!!r?.gpsStart&&r.dumpVerified===false
+  if(!c||!r||!r.gpsEnd||(!late&&(r.gpsStart||!r.dumpVerified))||Number.isFinite(r.gps)||
     !Number.isFinite(r.before??r.actual)||!Number.isFinite(r.after??r.optimized))continue
   const id=car+'|'+row.day
-  const key=JSON.stringify([c.from,c.to,c.first,c.last,c.dump,c.lastCollect,c.recorded,r.gpsEnd])
+  const bounds=[c.from,c.to,c.first,c.last,c.dump,c.lastCollect,c.recorded,r.gpsEnd]
+  if(late)bounds.push('return',r.gpsStart)
+  const key=JSON.stringify(bounds)
   const saved=repairs[id]
-  const patch=saved?.key===key?saved.patch:null
-  reviews.push({id,key,day:row.day,car,circuit:c,end:r.gpsEnd,patch})
+  const matches=!late||!r.returns||r.returns.some(t=>sameTrip(t,saved?.patch?.returnTrip))
+  const patch=saved?.key===key&&matches?saved.patch:null
+  reviews.push({id,key,day:row.day,car,circuit:c,start:r.gpsStart,end:r.gpsEnd,late,returns:r.returns,patch})
  }
  return reviews
 }

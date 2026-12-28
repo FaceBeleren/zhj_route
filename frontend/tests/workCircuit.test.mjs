@@ -58,7 +58,7 @@ test('与司机 GPS 对比保留增减方向，空值不计为零',()=>{
  assert.equal(mileageChange(null,10),'—')
 })
 
-import {reviewStarts,reviewedRows} from '../src/workCircuit.js'
+import {gpsReviews,reviewedRows} from '../src/workCircuit.js'
 test('仅人工确认时补车队到首条定位，后半段沿用实测，跨页面共享且允许撤销',async()=>{
  const {circuit}=build('collect')
  const points=[1,2,0].map((id,i)=>({...rows[id],equipmentTime:time-120000+i*180000}))
@@ -77,14 +77,50 @@ test('仅人工确认时补车队到首条定位，后半段沿用实测，跨�
  const history=[{day,circuit}]
  const daily=[{day,result:{before:100,after:90,...raw}}]
  const report=[{day,actual:100,optimized:90,...raw}]
- const [review]=reviewStarts(daily,history,car)
+ const [review]=gpsReviews(daily,history,car)
  const saved=JSON.parse(JSON.stringify({[review.id]:{key:review.key,patch}}))
- assert.equal(reviewedRows(daily,reviewStarts(daily,history,car,saved))[0].result.gps,patch.gps)
- assert.equal(reviewedRows(report,reviewStarts(report,history,car,saved))[0].gps,patch.gps)
- assert.equal(reviewedRows(daily,reviewStarts(daily,history,car))[0].result.gps,null)
- assert.equal(reviewStarts(report,history,'B',saved)[0].patch,null)
- assert.equal(reviewStarts(report,[{day,circuit:{...circuit,from:time+1}}],car,saved)[0].patch,null)
- assert.equal(reviewStarts([{...report[0],dumpVerified:false}],history,car).length,0)
- assert.equal(reviewStarts([{...report[0],gpsEnd:null}],history,car).length,0)
+ assert.equal(reviewedRows(daily,gpsReviews(daily,history,car,saved))[0].result.gps,patch.gps)
+ assert.equal(reviewedRows(report,gpsReviews(report,history,car,saved))[0].gps,patch.gps)
+ assert.equal(reviewedRows(daily,gpsReviews(daily,history,car))[0].result.gps,null)
+ assert.equal(gpsReviews(report,history,'B',saved)[0].patch,null)
+ assert.equal(gpsReviews(report,[{day,circuit:{...circuit,from:time+1}}],car,saved)[0].patch,null)
+ assert.equal(gpsReviews([{...report[0],dumpVerified:false}],history,car).length,0)
+ assert.equal(gpsReviews([{...report[0],gpsEnd:null}],history,car).length,0)
  await assert.rejects(circuitGps(circuit,async()=>({points:points.slice(1)}),api,signal,undefined,true),/没有有效定位/)
+})
+
+import {dumpReturns,previewReturn} from '../src/workCircuit.js'
+import {pairedMileage} from '../src/workBacktest.js'
+test('首次回场后查同日往返，分段核算不跨停场空档，确认和撤销同时作用于两处回测',async()=>{
+ const {circuit}=build('collect')
+ const point=(id,min)=>({...rows[id],equipmentTime:time+min*60000})
+ const points=[point(0,-2),point(1,0),point(0,2),point(0,360),point(1,361),point(2,362),point(2,365),point(0,367)]
+ const load=async()=>({points})
+ const signal=new AbortController().signal
+ const raw=await circuitGps(circuit,load,null,signal)
+ assert.equal(raw.gps,null)
+ assert.equal(raw.returns.length,1)
+ const [trip]=raw.returns
+ assert.deepEqual(trip,{start:time+360*60000,arrival:time+362*60000,departure:time+365*60000,end:time+367*60000})
+ const history=[{day,circuit}]
+ const daily=[{day,result:{before:100,after:90,...raw}}]
+ const replay=[{day,actual:100,experience:110,optimized:95,...raw}]
+ const [item]=gpsReviews(daily,history,car)
+ assert.equal(item.late,true)
+ const patch=await previewReturn(item,trip,load,null,signal)
+ assert.equal(patch.gpsGaps,0)
+ assert.equal(patch.gps,patch.returnTrip.main+patch.returnTrip.distance)
+ const saved=JSON.parse(JSON.stringify({[item.id]:{key:item.key,patch}}))
+ const apply=(list,store)=>reviewedRows(list,gpsReviews(list,history,car,store))
+ assert.equal(dailySummary(apply(daily,saved)).gps,patch.gps)
+ assert.equal(pairedMileage(apply(replay,saved)).gps,patch.gps)
+ assert.equal(dailySummary(apply(daily,{})).gpsDays,0)
+ assert.equal(pairedMileage(apply(replay,{})).gpsDays,0)
+ assert.equal(raw.gps,null)
+ assert.equal(gpsReviews([{...replay[0],returns:[]}],history,car,saved)[0].patch,null)
+ assert.equal(gpsReviews([{...replay[0],returns:undefined}],history,car,saved)[0].patch.gps,patch.gps)
+ assert.deepEqual(dumpReturns(points.slice(0,-1),circuit,raw.gpsEnd),[])
+ assert.deepEqual(dumpReturns([...points.slice(0,-1),point(0,1440)],circuit,raw.gpsEnd),[])
+ assert.equal(dumpReturns([...points,point(2,380),point(0,385)],circuit,raw.gpsEnd).length,2)
+ await assert.rejects(previewReturn(item,trip,async()=>({points:points.slice(0,-1)}),null,signal),/变化/)
 })

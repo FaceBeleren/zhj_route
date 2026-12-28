@@ -187,7 +187,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
-import {reviewStarts,reviewedRows} from '../workCircuit.js'
+import {gpsReviews,reviewedRows} from '../workCircuit.js'
 import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {backtest,pairedMileage} from '../workBacktest.js'
@@ -224,7 +224,7 @@ const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.re
 const testKey=computed(()=>JSON.stringify(['circuit-v1',historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
  props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
 const rawReport=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
-const reviews=computed(()=>reviewStarts(rawReport.value||[],history.value,historyCar.value,props.work.gpsRepairs))
+const reviews=computed(()=>gpsReviews(rawReport.value||[],history.value,historyCar.value,props.work.gpsRepairs))
 const report=computed(()=>rawReport.value&&reviewedRows(rawReport.value,reviews.value))
 const missing=computed(()=>excludedMileage(report.value||[]))
 const visibleHistory=computed(()=>history.value.filter(d=>!missing.value.has(d.day)))
