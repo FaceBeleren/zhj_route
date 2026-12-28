@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {adjustLocations,mergeLocations,buildOwnership,blankEdits,moveEvents,conclusion,suggest,planParents} from '../src/parkingOwnership.js'
+import {unassignedForSkip,adjustLocations,mergeLocations,buildOwnership,blankEdits,moveEvents,conclusion,suggest,planParents} from '../src/parkingOwnership.js'
 
 const point=(id,x)=>({facilityId:id,facilityName:'点'+id,longitude:118+x,latitude:36})
 const event=(eventId,id,x,day='2026-11-11')=>({
@@ -130,4 +130,24 @@ test('无目标、未勾选目标、含补入记录不执行合并',()=>{
  for(const dest of ['','P1','P99'])assert.equal(mergeLocations(m,t.edits,m.locations,dest),false)
  assert.equal(mergeLocations(m,t.edits,m.locations.filter(g=>g.id!=='P1'),'P1'),false)
  assert.deepEqual(t.edits,before)
+})
+
+test('批量标黑按停车次数严格小于上界，仅限未归属，整批可恢复',()=>{
+ const edits=blankEdits()
+ const groups=[1,4,5,9,10].map(count=>({key:'g'+count,count,dayCount:1,state:'none',
+  events:Array.from({length:count},(_,i)=>({eventId:count+'-'+i}))}))
+ const extra=['auto','manual','pending','mixed','skip'].map(state=>({...groups[0],state,key:state}))
+ const select=limit=>unassignedForSkip([...groups,...extra],edits,limit)
+ assert.deepEqual(select(null),groups)
+ assert.deepEqual(select(5),groups.slice(0,2))
+ assert.deepEqual(select(10),groups.slice(0,4))
+ for(const bad of ['',0,-1,1.5,NaN])assert.equal(select(bad).length,0)
+ edits.singles['1-0']={state:'none'}
+ edits.singles['4-0']={state:'none'}
+ const before=structuredClone(edits)
+ const chosen=select(5)
+ assert.deepEqual(chosen,[groups[1]])
+ assert.deepEqual(adjustLocations(edits,chosen,'skip'),{changed:1,protectedCount:1})
+ adjustLocations(edits,chosen,'restore')
+ assert.deepEqual(edits,before)
 })

@@ -94,6 +94,18 @@
      <button :disabled="blocked || !target.undo.length" title="Ctrl + Z" @click="undo">撤销上一步</button>
      <button v-if="tool!=='browse'" @click="exitTool">完成</button>
     </div>
+    <div v-if="tool==='black'" class="line batch">
+     <strong>批量标黑未归属点</strong>
+     <select v-model="skipMode" aria-label="未归属点停车次数" @change="notice=''">
+      <option value="all">全部未归属</option>
+      <option value="5">停车少于 5 次</option>
+      <option value="10">停车少于 10 次</option>
+      <option value="custom">自定义次数</option>
+     </select>
+     <label v-if="skipMode==='custom'">停车少于 <input v-model.number="skipCustom" type="number" min="1" step="1" aria-label="停车次数上界（不含）" @input="notice=''"> 次</label>
+     <button class="primary" :disabled="blocked||!skipCandidates.length" @click="adjust(skipCandidates,'skip')">一键标黑（{{skipCandidates.length}} 处）</button>
+     <small>仅处理未归属点，含低频和隐藏点，不受列表搜索影响。可一步撤销。</small>
+    </div>
     <div v-if="tool==='batch'" class="line batch">
      <strong>已选 {{picked.length}} 处 · {{picked.reduce((n,g)=>n+g.count,0)}} 次停车</strong>
      <button class="primary" :disabled="blocked || !goal || !picked.length" @click="adjust(picked,'manual')">确认归属</button>
@@ -204,7 +216,7 @@ import {libraryRows} from '../workMatching.js'
 import {computed,nextTick,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import {parkingViewDay} from '../parkingViews.js'
-import {states,blankEdits,buildOwnership,validPoint,center,meters,moveEvents,conclusion,adjustLocations,mergeLocations} from '../parkingOwnership.js'
+import {states,blankEdits,buildOwnership,validPoint,center,meters,moveEvents,conclusion,adjustLocations,mergeLocations,unassignedForSkip} from '../parkingOwnership.js'
 import {listPlans,storePlan,readPlan,newId,migrateLocal} from '../parkingLibrary.js'
 
 const props=defineProps({api:Function,companies:Array,result:Object,sourcePoints:Array,sourceName:String,
@@ -296,6 +308,9 @@ const groupRows=computed(()=>shown.value.filter(g=>(!parent.value || g.items.som
 const tools={browse:'浏览',batch:'批量选择',assign:'快速归属',black:'快速标黑'}
 const tool=ref('browse'),goal=ref(''),notice=ref(''),boxing=ref(false),keep=ref(''),mergeDialog=ref(null)
 const blocked=computed(()=>props.locked || loading.value || saving.value)
+const skipMode=ref('all'),skipCustom=ref(5)
+const skipCandidates=computed(()=>unassignedForSkip(model.value.locations,target.value.edits,
+ skipMode.value==='all'?null:skipMode.value==='custom'?skipCustom.value:Number(skipMode.value)))
 const picked=computed(()=>shown.value.filter(g=>checked.value.includes(g.id)))
 const canRestore=computed(()=>picked.value.some(g=>target.value.edits.groups[g.key]?.state==='skip'))
 const hint=computed(()=>{

@@ -123,6 +123,13 @@ export function conclusion(model) {
   return {points,locations,records,counts,review:model.review}
 }
 
+// 对全量未归属位置按停车次数筛选，保留单次人工决定。
+export function unassignedForSkip(locations,edits,limit){
+  if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1))return []
+  return locations.filter(g=>g.state==='none'&&(limit===null||g.count<limit)&&
+    g.events.some(e=>!edits.singles[e.eventId]))
+}
+
 // 快捷操作只写整组决定。单次例外（包括人工补入）仍优先，恢复标黑时找回原决定。
 export function adjustLocations(edits,groups,action,parent='') {
   let changed=0, protectedCount=0
