@@ -35,7 +35,7 @@
    <button v-for="d in visible" :key="d.day" :title="d.error||d.day"
     :class="{active:d===current,done:d.result?.order}" @click="date=d.day">{{d.day.slice(5)}}</button>
   </div>
-  <WorkMileageCompare :data="summary" :day="current?.day" :excluded="missing" @select="date=$event"/>
+  <WorkMileageCompare :api="api" :params="work.params" :reviews="reviews" @repair="emit('repair',$event)" :busy="busy" :data="summary" :day="current?.day" :excluded="missing" @select="date=$event"/>
   <div class="bar">
    <span v-if="current">{{current.day}}　{{current.stops.length}} 次访问　{{current.error||result?.error}}</span>
    <span v-else>已处理 {{completed}} / {{valid.length}} 天 · 纳入对比 {{summary.count}} 天 · {{summary.improved}} 天缩短</span>
@@ -94,6 +94,7 @@
 </template>
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
+import {reviewStarts,reviewedRows} from '../workCircuit.js'
 import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {circuitDays,circuitOptions,circuitRule} from '../workCircuit.js'
@@ -102,7 +103,7 @@ import {dayRoads} from '../workRoadCosts.js'
 import RouteMapPanel from './RouteMapPanel.vue'
 import ParkingMap from './ParkingMap.vue'
 const props=defineProps({work:Object,stats:Object,api:Function})
-const emit=defineEmits(['open-day','save'])
+const emit=defineEmits(['repair','open-day','save'])
 const car=ref(props.work.params.carCodes[0]),date=ref(''),trip=ref(0),selected=ref(''),list=ref()
 const busy=ref(false),error=ref(''),progress=ref('')
 const geometry=shallowRef(null),mapNote=ref(''),retry=ref(false)
@@ -112,10 +113,12 @@ const inputs=computed(()=>circuitDays(props.work,props.stats,car.value,options.v
  const input=dayInput(d,props.stats.rows)
  return {...input,key:car.value+'|'+d.day,signature:JSON.stringify(input)}
 }))
-const days=computed(()=>inputs.value.map(d=>{
+const rawDays=computed(()=>inputs.value.map(d=>{
  const saved=props.work.dayComparison?.[d.key]
  return {...d,result:saved?.signature===d.signature?saved.result:null}
 }))
+const reviews=computed(()=>reviewStarts(rawDays.value,inputs.value,car.value,props.work.gpsRepairs))
+const days=computed(()=>reviewedRows(rawDays.value,reviews.value))
 const missing=computed(()=>excludedMileage(days.value))
 const visible=computed(()=>days.value.filter(d=>!missing.value.has(d.day)))
 const completed=computed(()=>valid.value.filter(d=>d.result).length)

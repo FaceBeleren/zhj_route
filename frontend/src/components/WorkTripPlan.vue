@@ -89,7 +89,7 @@
     <span role="status">{{testMessage}}</span>
    </div>
    <template v-if="report">
-    <WorkMileageCompare :data="totals" :day="record?.day" :excluded="missing" @select="historyDate=$event"/>
+    <WorkMileageCompare :api="api" :params="work.params" :reviews="reviews" @repair="emit('repair',$event)" :busy="running||testing" :data="totals" :day="record?.day" :excluded="missing" @select="historyDate=$event"/>
     <p v-if="totals.roadDays">经验顺序 · 百度 {{distance(totals.experience)}} · {{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
     <details><summary>查看回测口径{{totals.notes.length?'及里程说明（'+totals.notes.length+' 天）':''}}</summary>
      <p>{{circuitRule}}{{gpsRule}}道路按库内坐标计算，两组对比均要求 GPS 和道路里程同时有效。对比 GPS 的差额还包含实际选路、定位及补算差异。</p>
@@ -187,6 +187,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
+import {reviewStarts,reviewedRows} from '../workCircuit.js'
 import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {backtest,pairedMileage} from '../workBacktest.js'
@@ -199,7 +200,7 @@ const props=defineProps({work:Object,stats:Object,api:Function})
 import {circuitDays,circuitRule} from '../workCircuit.js'
 import {actualRoute} from '../workActualRoute.js'
 import {types} from '../workAnalysis.js'
-const emit=defineEmits(['save-plan','open-day'])
+const emit=defineEmits(['repair','save-plan','open-day'])
 const actual=ref(false),historyDate=ref(''),historyCar=ref(props.work.params.carCodes[0])
 const historyMap=ref(),historyRoad=ref(false)
 const history=computed(()=>circuitDays(props.work,props.stats,historyCar.value,options.value))
@@ -222,7 +223,9 @@ const signature=computed(()=>JSON.stringify(draft.value))
 const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
 const testKey=computed(()=>JSON.stringify(['circuit-v1',historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
  props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
-const report=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
+const rawReport=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
+const reviews=computed(()=>reviewStarts(rawReport.value||[],history.value,historyCar.value,props.work.gpsRepairs))
+const report=computed(()=>rawReport.value&&reviewedRows(rawReport.value,reviews.value))
 const missing=computed(()=>excludedMileage(report.value||[]))
 const visibleHistory=computed(()=>history.value.filter(d=>!missing.value.has(d.day)))
 const included=computed(()=>report.value?.filter(d=>!missing.value.has(d.day)))

@@ -5,8 +5,11 @@
    <div v-for="[date,reason] in excluded" :key="date" class="excluded">
     <button :class="{selected:day===date}" @click="$emit('select',date)">{{date}}</button>
     <span>{{reason}}</span>
+    <WorkStartRepair :item="reviews.find(r=>r.day===date)" :api="api" :params="params" :busy="busy" @change="$emit('repair',$event)"/>
    </div>
   </details>
+  <WorkStartRepair v-for="r in reviews.filter(r=>r.patch&&(!day||r.day===day))" :key="r.id"
+   :item="r" :api="api" :params="params" :busy="busy" @change="$emit('repair',$event)"/>
   <template v-if="count">
    <div class="caption">{{day||'全周期'}} · 两组对比均采用 {{count}} 个有效作业日<span v-if="gpsCaption(data)"> · {{gpsCaption(data)}}</span></div>
    <div class="grid">
@@ -25,8 +28,9 @@
 <script setup>
 import {computed} from 'vue'
 import {gpsCaption,mileageChange} from '../workGpsMileage.js'
-const props=defineProps({excluded:Map,day:String,data:Object})
-defineEmits(['select'])
+import WorkStartRepair from './WorkStartRepair.vue'
+const props=defineProps({excluded:Map,day:String,data:Object,reviews:{type:Array,default:()=>[]},params:Object,api:Function,busy:Boolean})
+defineEmits(['select','repair'])
 const count=computed(()=>props.data.gpsDays)
 const before=computed(()=>props.data.before??props.data.actual)
 const after=computed(()=>props.data.after??props.data.optimized)
@@ -41,7 +45,7 @@ const km=m=>(m/1000).toFixed(3)+' km'
 details,.caption{color:#506681;margin:8px 0;font-size:13px}
 summary{cursor:pointer;width:fit-content}
 summary span{margin-left:12px}
-.excluded{display:flex;align-items:center;gap:12px;padding:5px 0}
+.excluded{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:5px 0}
 .excluded button{cursor:pointer;border:1px solid #c5d7eb;background:white;color:#145ab0;border-radius:6px;padding:5px 9px}
 .excluded .selected{background:#185ebc;color:white}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px}

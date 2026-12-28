@@ -57,3 +57,34 @@ test('与司机 GPS 对比保留增减方向，空值不计为零',()=>{
  assert.equal(mileageChange(10,10),'持平')
  assert.equal(mileageChange(null,10),'—')
 })
+
+import {reviewStarts,reviewedRows} from '../src/workCircuit.js'
+test('仅人工确认时补车队到首条定位，后半段沿用实测，跨页面共享且允许撤销',async()=>{
+ const {circuit}=build('collect')
+ const points=[1,2,0].map((id,i)=>({...rows[id],equipmentTime:time-120000+i*180000}))
+ const signal=new AbortController().signal
+ const load=async()=>({points})
+ const api=async(url,options)=>{
+  assert.ok(url.includes('cached'))
+  return JSON.parse(options.body).map(()=>({meters:1350,seconds:120}))
+ }
+ const raw=await circuitGps(circuit,load,api,signal)
+ assert.equal(raw.gps,null)
+ const patch=await circuitGps(circuit,load,api,signal,undefined,true)
+ assert.equal(patch.gps,patch.gpsMeasured+1350)
+ assert.equal(patch.startRepair.first.time,time-120000)
+ assert.equal(patch.gpsGaps,1)
+ const history=[{day,circuit}]
+ const daily=[{day,result:{before:100,after:90,...raw}}]
+ const report=[{day,actual:100,optimized:90,...raw}]
+ const [review]=reviewStarts(daily,history,car)
+ const saved=JSON.parse(JSON.stringify({[review.id]:{key:review.key,patch}}))
+ assert.equal(reviewedRows(daily,reviewStarts(daily,history,car,saved))[0].result.gps,patch.gps)
+ assert.equal(reviewedRows(report,reviewStarts(report,history,car,saved))[0].gps,patch.gps)
+ assert.equal(reviewedRows(daily,reviewStarts(daily,history,car))[0].result.gps,null)
+ assert.equal(reviewStarts(report,history,'B',saved)[0].patch,null)
+ assert.equal(reviewStarts(report,[{day,circuit:{...circuit,from:time+1}}],car,saved)[0].patch,null)
+ assert.equal(reviewStarts([{...report[0],dumpVerified:false}],history,car).length,0)
+ assert.equal(reviewStarts([{...report[0],gpsEnd:null}],history,car).length,0)
+ await assert.rejects(circuitGps(circuit,async()=>({points:points.slice(1)}),api,signal,undefined,true),/没有有效定位/)
+})

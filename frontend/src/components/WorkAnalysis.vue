@@ -40,8 +40,8 @@
     <p class="sub">调整只在本方案生效，自动保存不会写入点位库。{{work.libraryId?'需要长期沿用时，点击更新点位库核对差异。':'可直接分析和试排，需要跨周期复用时再保存为作业点位库。'}}</p>
     <nav class="bar"><button v-for="g in sections" :key="g.name" :class="{active:section===g}" @click="tab=tabs[g.items[0]]">{{g.name}}</button></nav>
     <div class="bar toolbar" v-if="section.items.length>1"><button v-for="i in section.items" :key="i" :class="{active:tab===tabs[i]}" @click="tab=tabs[i]">{{tabs[i]}}</button></div>
-    <WorkDayCompare v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @open-day="openRouteDay" @save="work.dayComparison=$event"/>
-    <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
+    <WorkDayCompare @repair="saveGpsRepair" v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @open-day="openRouteDay" @save="work.dayComparison=$event"/>
+    <WorkTripPlan @repair="saveGpsRepair" @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
     <template v-if="tab===tabs[0]">
      <div class="bar"><p class="stretch">点击点位查看平分明细。总桶容量由有效停车位置平分，标黑位置不参与。默认每处每日计一次，可按点位启用重复计量，按近满清空估算。</p>
       <input placeholder="搜索点位" v-model.trim="keyword" />
@@ -440,6 +440,13 @@ function setGap(e){
   if(e.target.value && e.target.validity.valid)work.value.mergeMinutes=+e.target.value
   e.target.value=work.value.mergeMinutes
   selected.value=''
+}
+
+function saveGpsRepair({id,value}){
+ const repairs={...work.value.gpsRepairs}
+ if(value)repairs[id]=value
+ else delete repairs[id]
+ work.value.gpsRepairs=repairs
 }
 
 let autoTimer,autoId='auto-'+newId()
