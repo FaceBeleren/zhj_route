@@ -5,7 +5,7 @@
    <select v-model="car" aria-label="执行车辆" :disabled="busy">
     <option v-for="c in work.params.carCodes" :key="c">{{c}}</option>
    </select>
-   <span class="muted">固定首末站、趟次和辅助停靠，只调整趟内收运顺序。</span>
+   <span class="muted">车队出发 → 分趟收运 → 末趟卸料 → 回车队</span>
    <span class="fill"></span>
    <button v-if="busy" @click="stop">{{job?'退出等待（道路继续在后台准备）':'停止计算'}}</button>
    <template v-else>
@@ -13,6 +13,12 @@
     <button :class="{primary:!current}" :disabled="!valid.length" @click="run(valid)">逐日优化全周期</button>
    </template>
   </header>
+  <div class="bar">
+   <label>出发与回场 <select v-model="options.base" :disabled="busy"><option v-for="r in stats.rows.filter(x=>x.type==='base')" :key="r.key" :value="r.key">{{r.name}}</option></select></label>
+   <label>缺失卸料补站 <select v-model="options.dump" :disabled="busy"><option v-for="r in stats.rows.filter(x=>['disposal','station'].includes(x.type))" :key="r.key" :value="r.key">{{r.name}}</option></select></label>
+   <span v-if="current?.circuit?.added.length" class="muted">道路补站 · {{current.circuit.added.join('、')}}</span>
+   <span v-if="current&&result?.issues?.length" class="warn">{{result.issues.join('、')}}有冲突，保留原顺序</span>
+  </div>
   <div v-if="job" class="bar" role="status">
    <strong>{{job.state==='paused'?'道路准备已暂停':job.state==='running'?'后台准备道路':'道路准备结束'}}</strong>
    <progress :value="job.reused+job.done" :max="job.total||1"></progress>
@@ -43,8 +49,8 @@
    <span v-if="!summary.count&&!busy&&!current?.error" class="muted">点击上方优化按钮计算里程。{{current?'当天':'全周期'}}最多 {{pairCount}} 个有向点对，只补算并缓存缺失道路。</span>
    <details>
     <summary>计算说明</summary>
-    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，范围为首站离开到末站到达。GPS 单独展示有效天数。{{gpsRule}}</p>
-    <p>从当天顺序尝试移位、交换和区间反转，沿用历史停靠时长。候选需满足固定趟次、趟内首末及时间窗，预计等待和结束时间不能增加。未校验载重、出入口。无改善时保留原顺序。</p>
+    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，{{circuitRule}}GPS 单独展示有效天数。{{gpsRule}}</p>
+    <p>从司机、插入法、局部全排列等顺序出发，尝试单点和连续多点移位、交换、区间反转，沿用历史停靠时长。候选需满足固定趟次、趟内首末及时间窗，预计等待和结束时间不能增加。未校验载重、出入口。无改善时保留原顺序。</p>
     <p>全周期只合计已成功计算的日期。结果会自动保存，点击“保存作业方案”可另存一个版本。</p>
    </details>
    <button v-if="current&&!current.error" @click="emit('open-day',current.day,car,false)">查看当天 GPS</button>
@@ -82,7 +88,7 @@
        <td>{{i+1}}</td>
        <td v-for="(k,col) in [i,result?.order?.[i]]" :key="col">
         <button v-if="k!=null" :data-id="k+1" :class="{active:selected===String(k+1)}" @click="select(k)">
-         {{current.stops[k].name}}
+         {{current.stops[k].name}}{{current.stops[k].synthetic?'（补站）':''}}
         </button><span v-else>—</span>
        </td>
       </tr></tbody>
@@ -96,7 +102,7 @@
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
 import {gpsRule,gpsCaption} from '../workGpsMileage.js'
-import {actualDays} from '../workActualRoute.js'
+import {circuitDays,circuitOptions,circuitRule} from '../workCircuit.js'
 import {dayInput,compareDays,dailySummary,dailyPairs} from '../workDailyOptimize.js'
 import {dayRoads} from '../workRoadCosts.js'
 import RouteMapPanel from './RouteMapPanel.vue'
@@ -106,7 +112,9 @@ const emit=defineEmits(['open-day','save'])
 const car=ref(props.work.params.carCodes[0]),date=ref(''),trip=ref(0),selected=ref(''),list=ref()
 const busy=ref(false),error=ref(''),progress=ref('')
 const geometry=shallowRef(null),mapNote=ref(''),retry=ref(false)
-const inputs=computed(()=>actualDays(props.work,props.stats.visits,car.value).map(d=>{
+const options=ref(circuitOptions(props.work,props.stats))
+watch(()=>props.work,()=>{options.value=circuitOptions(props.work,props.stats)})
+const inputs=computed(()=>circuitDays(props.work,props.stats,car.value,options.value).map(d=>{
  const input=dayInput(d,props.stats.rows)
  return {...input,key:car.value+'|'+d.day,signature:JSON.stringify(input)}
 }))
@@ -194,8 +202,8 @@ async function loadMap(){
  }catch(e){if(!controller.signal.aborted){mapNote.value=e.message;retry.value=true}}
 }
 watch(()=>props.work,stop)
-watch(car,()=>{date.value=valid.value[0]?.day||''})
-watch([date,car],()=>{trip.value=0})
+watch([car,options],()=>{date.value=valid.value[0]?.day||''})
+watch([date,car,()=>options.value.base,()=>options.value.dump],()=>{trip.value=0})
 watch([date,car,trip,result],()=>{selected.value='';loadMap()},{immediate:true})
 onBeforeUnmount(()=>{stop();mapRequest?.abort()})
 </script>

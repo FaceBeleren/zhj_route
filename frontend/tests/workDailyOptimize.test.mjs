@@ -25,7 +25,10 @@ test('以当天实际停靠为初解，固定首尾，保留重复访问、卸�
  const d=input('base C A B C dump E D base')
  const r=optimizeDay(d.stops,matrix(d))
  assert.ok(r.after<r.before)
- assert.deepEqual(r.order.slice(0,6),[0,2,3,1,4,5])
+ assert.equal(r.order[0],0)
+ assert.equal(r.order[5],5)
+ assert.ok(r.order.indexOf(4)>r.order.indexOf(1)+1)
+ assert.deepEqual(r.order.slice(1,5).sort(),[1,2,3,4])
  assert.equal(r.order.at(-1),8)
  assert.deepEqual([...r.order].sort((a,b)=>a-b),d.stops.map((_,i)=>i))
  assert.equal(r.after,r.optimizedLegs.reduce((a,b)=>a+b))
@@ -51,6 +54,7 @@ test('日与日相互独立，GPS 缺失不计为零，汇总排除未完成日'
  const d=input('base B A dump'),second={...input('base A B dump'),day:'2026-12-02'}
  const results=[]
  const api=async(url,options)=>{
+  if(url.includes('order-seeds'))return [[0,2,1,3]]
   if(url.includes('cached'))return JSON.parse(options.body).map(p=>({meters:Math.round(Math.abs(p.toLongitude-p.fromLongitude)*100000),seconds:30}))
   return {points:[]}
  }

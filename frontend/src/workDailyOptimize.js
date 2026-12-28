@@ -1,3 +1,4 @@
+import {circuitGps} from './workCircuit.js'
 import {validPoint} from './parkingOwnership.js'
 import {windows} from './workRouteOptimize.js'
 import {edgeCosts} from './workRoadCosts.js'
@@ -10,11 +11,11 @@ export function dayInput(day,rows){
   const p=points.get(v.key)
   return {key:v.key,name:v.name,type:v.type,trip:v.trip,rank:v.rank,size:v.size,
    longitude:p?.longitude,latitude:p?.latitude,rule:p?.rules||{},start:v.start,end:v.end,
-   fixed:!i||i===day.items.length-1||v.type!=='collect'}
+   synthetic:v.synthetic,fixed:!i||i===day.items.length-1||v.type!=='collect'}
  })
- const error=day.status||(!stops.some(p=>p.type==='collect')||stops.length<2?'收运记录不足':
+ const error=day.error||day.status||(!stops.some(p=>p.type==='collect')||stops.length<2?'收运记录不足':
   stops.some(p=>!validPoint(p))?'缺少作业位置坐标':'')
- return {day:day.day,stops,error}
+ return {day:day.day,stops,error,circuit:day.circuit}
 }
 
 // 每个连续收运区间两端是固定访问。不同趟、卸料和辅助停靠都不能跨过。
@@ -45,7 +46,31 @@ export function dailyPairs(days){
  return [...edges.values()]
 }
 
-export function optimizeDay(stops,matrix){
+// 每个区间独立复用后端插入法和精排，绝不请求矩阵外的直线替代边。
+async function candidates(stops,matrix,api,signal){
+ const seeds=[]
+ for(const [a,b] of ranges(stops)){
+  if(b-a<2)continue
+  const points=stops.slice(a-1,b+1)
+  if(points.length>120)throw Error('连续区间超过 118 个位置，请先核实分趟')
+  const roads=points.map((p,i)=>points.map((q,j)=>{
+   // 起终锚点间的常数对插入法首个候选排序没有影响。
+   if(i===j||!j||i===points.length-1||(!i&&j===points.length-1))return 0
+   return matrix[p.key]?.[q.key]?.meters
+  }))
+  if(roads.some(row=>row.some(x=>!Number.isFinite(x))))continue
+  const orders=await api('/api/work-od/order-seeds',{method:'POST',signal,
+   headers:{'Content-Type':'application/json'},body:JSON.stringify(roads)})
+  if(!Array.isArray(orders))throw Error('未收到插入法与全排列候选，请检查后端版本')
+  for(const order of orders){
+   if(order.length!==points.length||order[0]!==0||order.at(-1)!==points.length-1||
+    new Set(order).size!==points.length||order.some(i=>!Number.isInteger(i)||i<0||i>=points.length))throw Error('候选顺序不完整')
+   seeds.push({a,b,part:order.slice(1,-1).map(i=>a-1+i)})
+  }
+ }
+ return seeds
+}
+export function optimizeDay(stops,matrix,seeds=[]){
  const original=stops.map((_,i)=>i)
  const edge=stops.map(a=>stops.map(b=>matrix[a.key]?.[b.key]))
  const rules=stops.map(p=>windows(p.rule))
@@ -63,6 +88,8 @@ export function optimizeDay(stops,matrix){
   for(let i=0;i<order.length;i++){
    const k=order[i],p=stops[k],rule=p.rule
    if(earlier[k]!=null&&!seen.has(earlier[k]))return null
+   // 同一位置的两次独立回访不能靠挪成连续两站来节省里程。
+   if(i&&stops[order[i-1]].key===p.key&&order[i-1]!==k-1)return null
    seen.add(k)
    if(i){
     const e=edge[order[i-1]][k]
@@ -92,7 +119,7 @@ export function optimizeDay(stops,matrix){
  }
  const before=score(original,true)
  if(!before)throw Error('实际路线缺少百度道路数据')
- let best=before,order=original
+ let globalBest=before,winner=original
  const incomplete=parts.some(([a,b])=>{
   for(let i=a;i<b;i++){
    if(!edge[a-1][i]||!edge[i][b])return true
@@ -100,58 +127,110 @@ export function optimizeDay(stops,matrix){
   }
   return false
  })
- for(let pass=0;pass<10;pass++){
-  let next=order
-  function test(trial){
-   const s=score(trial)
-   if(!s||s.issues.length||s.total>=best.total||s.wait>before.wait||s.clock>before.clock)return
-   best=s
-   next=trial
-  }
+ // 从司机顺序和不同求解器给出的区间顺序分别出发。每个候选都要经过全天约束检查。
+ const starts=new Map([[original.join(),original]])
+ for(const {a,b,part} of seeds){
+  const trial=original.slice()
+  trial.splice(a,b-a,...part)
+  starts.set(trial.join(),trial)
+ }
+ // 额外从满足趟内首末要求的顺序出发，避免多个约束需要同时修复时无法起步。
+ const priority=i=>({first:-1,last:1}[stops[i].rule.order]||0)
+ for(const seed of [...starts.values()]){
+  const repaired=seed.slice()
   for(const [a,b] of parts){
-   for(let i=a;i<b;i++)for(let j=a;j<b;j++){
-    if(i===j)continue
-    const shifted=order.slice()
-    shifted.splice(j,0,...shifted.splice(i,1))
-    test(shifted)
-    if(j>i+1){
-     const swap=order.slice()
-     ;[swap[i],swap[j]]=[swap[j],swap[i]]
-     test(swap)
-     if(j>i+2)test([...order.slice(0,i),...order.slice(i,j+1).reverse(),...order.slice(j+1)])
+   const part=seed.slice(a,b).sort((i,j)=>priority(i)-priority(j))
+   repaired.splice(a,b-a,...part)
+  }
+  starts.set(repaired.join(),repaired)
+ }
+ const feasible=s=>s&&!s.issues.length&&s.wait<=before.wait&&s.clock<=before.clock
+ function improve(seed){
+  let order=seed
+  const initial=score(seed)
+  let best=feasible(initial)?initial:null
+  for(let pass=0;pass<12;pass++){
+   let next=order
+   function test(trial){
+    let length=0
+    for(let k=1;k<trial.length;k++){
+     const leg=edge[trial[k-1]][trial[k]]
+     if(!leg)return
+     length+=leg.meters
+     if(best&&length>=best.total)return
+    }
+    const s=score(trial)
+    if(!feasible(s))return
+    best=s
+    next=trial
+   }
+   for(const [a,b] of parts){
+    // 两至五个连续位置作为整体搬移，保持组内走向。
+    for(let n=2;n<=Math.min(5,b-a-1);n++){
+     for(let i=a;i<=b-n;i++)for(let j=a;j<=b-n;j++){
+      if(i===j)continue
+      const group=order.slice()
+      group.splice(j,0,...group.splice(i,n))
+      test(group)
+     }
+    }
+    for(let i=a;i<b;i++)for(let j=a;j<b;j++){
+     if(i===j)continue
+     const shifted=order.slice()
+     shifted.splice(j,0,...shifted.splice(i,1))
+     test(shifted)
+     if(j>i+1){
+      const swap=order.slice()
+      ;[swap[i],swap[j]]=[swap[j],swap[i]]
+      test(swap)
+      if(j>i+2)test([...order.slice(0,i),...order.slice(i,j+1).reverse(),...order.slice(j+1)])
+     }
     }
    }
+   if(best&&best.total<globalBest.total){globalBest=best;winner=next}
+   if(next===order)break
+   order=next
   }
-  if(next===order)break
-  order=next
  }
+ for(const seed of starts.values())improve(seed)
+ const order=winner
  const after=score(order,true)
- return {order,before:before.total,after:after.total,originalLegs:before.legs,optimizedLegs:after.legs,
+ return {order,starts:starts.size,before:before.total,after:after.total,originalLegs:before.legs,optimizedLegs:after.legs,
   issues:after.issues,incomplete}
 }
 
 export async function compareDays(days,params,car,api,signal,progress,save,openCache,onJob){
  const pairs=dailyPairs(days)
  const matrix=await edgeCosts(pairs,true,0,api,signal,(n,total)=>progress('读取百度道路 '+n+' / '+total),openCache,true,onJob)
+ const tracks=new Map()
+ const load=day=>{
+  const q=new URLSearchParams({day,unitId:params.unitId,routeId:params.routeId,carCode:car})
+  if(!tracks.has(day))tracks.set(day,api('/api/flow-analysis/vehicle-gps-track?'+q,{signal}))
+  return tracks.get(day)
+ }
  let index=0
  for(const d of days){
   signal.throwIfAborted()
   progress('调序与 GPS 核对 '+(++index)+' / '+days.length+' · '+d.day)
   await new Promise(resolve=>setTimeout(resolve,0))
   signal.throwIfAborted()
-  let result
-  try{result=optimizeDay(d.stops,matrix)}
-  catch(e){save(d,{error:e.message});continue}
-  const start=d.stops[0].end,end=d.stops.at(-1).start
+  const {stops,circuit}=d
+  const start=stops[0].end,end=stops.at(-1).start
+  let gps
   try{
-   const points=[]
-   for(const day of new Set([parkingDay(start),parkingDay(end)])){
-    const q=new URLSearchParams({day,unitId:params.unitId,routeId:params.routeId,carCode:car})
-    const data=await api('/api/flow-analysis/vehicle-gps-track?'+q,{signal})
-    points.push(...data.points)
+   if(circuit)gps=await circuitGps(circuit,load,api,signal,openCache)
+   else{
+    const pts=[]
+    for(const day of new Set([parkingDay(start),parkingDay(end)]))pts.push(...(await load(day)).points)
+    gps=await gpsMileage(pts,start,end,api,signal,openCache)
    }
-   Object.assign(result,await gpsMileage(points,start,end,api,signal,openCache))
-  }catch{result.note='GPS 查询失败'}
+  }catch{signal.throwIfAborted();gps={note:'GPS 查询失败'}}
+  const timed=gps.gpsStart?stops.map((p,i)=>i?p:{...p,end:gps.gpsStart}):stops
+  let result
+  try{
+   const seeds=await candidates(timed,matrix,api,signal)
+   result={...optimizeDay(timed,matrix,seeds),...gps}
+  }catch(e){signal.throwIfAborted();save(d,{error:e.message});continue}
   signal.throwIfAborted()
   save(d,result)
  }

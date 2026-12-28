@@ -100,8 +100,8 @@
     </div>
     <p>{{record?.day||'全周期'}} · GPS 有效 {{totals.gpsDays}} 天 · 三种道路顺序可比 {{totals.roadDays}} 天 · {{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
     <details><summary>查看回测口径{{totals.notes.length?'及里程说明（'+totals.notes.length+' 天）':''}}</summary>
-     <p>{{gpsRule}}道路按库内坐标计算，任一路段缺失则当天三种道路里程均不计。</p>
-     <p>沿用当天任务和分趟，固定首末访问、辅助停靠和未匹配位置，其余按已有模板调序。仅比较路程，未重验时间窗和载重。保存作业方案可保留回测。</p>
+     <p>{{circuitRule}}{{gpsRule}}道路按库内坐标计算，任一路段缺失则当天三种道路里程均不计。</p>
+     <p>沿用当天任务和分趟，固定车队、卸料站、辅助停靠和未匹配位置，其余按已有模板调序。仅比较路程，未重验时间窗和载重。保存作业方案可保留回测。</p>
      <div v-for="n in totals.notes" :key="n.day">{{n.day}} {{n.note}} {{n.roadNote}}</div>
     </details>
    </template>
@@ -130,7 +130,7 @@
    <p v-else-if="!record.items.length">{{record.day}} 没有已归属的停车记录。</p>
    <template v-else>
     <div class="daily">
-     <strong>{{record.day}} · {{record.items.length}} 次访问 · {{route.count}} 次推断收运</strong>
+     <strong>{{record.day}} · {{record.items.length}} 站（含补站） · {{route.count}} 次推断收运</strong>
      <span>{{route.hasDump?'按卸料记录分趟':'未识别到卸料，按全天展示'}} · 北京时间</span>
      <button @click="emit('open-day',record.day,historyCar,false)">查看当日明细与 GPS</button>
     </div>
@@ -140,7 +140,7 @@
       <button v-for="v in trip.items" :key="v.id" :class="{aux:v.type!=='collect',focused:selected===v.id}"
        @click="selected=v.id;historyMap?.focusHotspot(v.id)">
        <b>{{v.id}}　{{v.name}}</b>
-       <small>{{types[v.type]}} · {{localTime(v.start)}}–{{localTime(v.end)}}</small>
+       <small>{{types[v.type]}} · <template v-if="v.synthetic">道路补站</template><template v-else>{{localTime(v.start)}}–{{localTime(v.end)}}</template></small>
       </button>
      </div>
     </article>
@@ -203,12 +203,13 @@ import {buildDraft,defaults,previewTasks} from '../workRouteDraft.js'
 import {costs,pairs} from '../workRoadCosts.js'
 
 const props=defineProps({work:Object,stats:Object,api:Function})
-import {actualDays,actualRoute} from '../workActualRoute.js'
+import {circuitDays,circuitRule} from '../workCircuit.js'
+import {actualRoute} from '../workActualRoute.js'
 import {types} from '../workAnalysis.js'
 const emit=defineEmits(['save-plan','open-day'])
 const actual=ref(false),historyDate=ref(''),historyCar=ref(props.work.params.carCodes[0])
 const historyMap=ref(),historyRoad=ref(false)
-const history=computed(()=>actualDays(props.work,props.stats.visits,historyCar.value))
+const history=computed(()=>circuitDays(props.work,props.stats,historyCar.value,options.value))
 const record=computed(()=>historyDate.value==='all'&&report.value?null:history.value.find(d=>!d.status&&d.day===historyDate.value)
  ||history.value.find(d=>d.items.length)||history.value.find(d=>!d.status))
 const route=computed(()=>actualRoute(record.value?.items||[]))
@@ -226,7 +227,7 @@ const pairCount=computed(()=>pairs(draft.value).length)
 const mainCount=computed(()=>draft.value.slots.filter(s=>s.daily).length)
 const signature=computed(()=>JSON.stringify(draft.value))
 const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.result:null)
-const testKey=computed(()=>JSON.stringify([historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
+const testKey=computed(()=>JSON.stringify(['circuit-v1',historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
  props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
 const report=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
 const paired=computed(()=>pairedMileage(report.value))

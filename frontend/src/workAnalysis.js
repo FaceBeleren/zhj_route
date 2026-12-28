@@ -76,6 +76,27 @@ export function prepareWork(plan,frequencies=[]){
     params,points,days,records,mergeMinutes:15,boundaries:{},name:summary.name},plan)
 }
 
+export const unloading=v=>v.type==='station'||v.type==='disposal'
+// 同一次卸料可能连续命中多个位置。卸料后至下一次收运间的加油、清洗归到下一趟。
+export function assignTrips(items){
+ let trip=1,loaded=false,after=-1
+ for(let i=0;i<items.length;i++){
+  const v=items[i]
+  if(v.type==='collect'){
+   if(after>=0){
+    trip++
+    for(let j=after;j<i;j++)items[j].trip=trip
+    after=-1
+   }
+   loaded=true
+  }else if(unloading(v)&&(loaded||after===i)){
+   loaded=false
+   after=i+1
+  }
+  v.trip=trip
+ }
+}
+
 export function visitsFor(work){
   const points=new Map(work.points.map(p=>[p.key,p]))
   const sequences=new Map()
@@ -86,7 +107,8 @@ export function visitsFor(work){
   }
   const visits=[]
   for(const list of sequences.values()){
-    let previous=null,trip=1,order=0,unloaded=false
+    const offset=visits.length
+    let previous=null,order=0
     for(const e of list){
       const p=points.get(e.parent)
       if(!p || (e.state && !['auto','manual'].includes(e.state))){previous=null;continue}
@@ -98,12 +120,12 @@ export function visitsFor(work){
         previous.events.push(e)
         continue
       }
-      if(unloaded && p.type==='collect'){trip++;unloaded=false}
-      if(['station','disposal'].includes(p.type))unloaded=true
-      previous={key:p.key,name:p.name,type:p.type,day:e.day,car:e.carCode,trip,order:++order,
+
+      previous={key:p.key,name:p.name,type:p.type,day:e.day,car:e.carCode,trip:1,order:++order,
         start:e.start,end:e.end,stop:(e.end-e.start)/60000,events:[e]}
       visits.push(previous)
     }
+    assignTrips(visits.slice(offset))
   }
   return visits.map(v=>({...v,span:(v.end-v.start)/60000}))
 }

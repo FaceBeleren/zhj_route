@@ -16,7 +16,7 @@ test('实际顺序沿用作业访问，保留二访和卸料后的辅助停靠�
  assert.equal(route.hasDump,true)
  assert.equal(route.count,3)
  assert.equal(route.links.length,5)
- assert.equal(route.trips[1].items[0].id,'6')
+ assert.deepEqual(route.trips[1].items.map(v=>v.id),['5','6'])
  assert.equal(route.markers[5].longitude,records[5].longitude)
 })
 test('按车和作业日隔离，保留空日并跳过无效日',()=>{

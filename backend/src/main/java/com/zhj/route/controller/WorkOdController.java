@@ -1,5 +1,6 @@
 package com.zhj.route.controller;
 
+import com.zhj.route.algorithm.WorkOrderSeeds;
 import com.zhj.route.service.WorkOdService;
 import com.zhj.route.service.WorkRoadJobs;
 import org.springframework.web.bind.annotation.*;
@@ -12,6 +13,11 @@ public class WorkOdController {
     private final WorkOdService service;
     private final WorkRoadJobs jobs;
     public WorkOdController(WorkOdService service,WorkRoadJobs jobs){this.service=service;this.jobs=jobs;}
+
+    @PostMapping("/order-seeds")
+    public List<int[]> orderSeeds(@RequestBody double[][] roads) {
+        return WorkOrderSeeds.generate(roads);
+    }
 
     @PostMapping("/jobs")
     public Map<String,Object> start(@RequestBody List<WorkOdService.Pair> pairs) throws Exception { return jobs.start(pairs); }

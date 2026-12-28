@@ -1,3 +1,4 @@
+import {circuitGps} from './workCircuit.js'
 import {validPoint} from './parkingOwnership.js'
 import {gpsMileage,gpsSummary} from './workGpsMileage.js'
 export {trackLength} from './workGpsMileage.js'
@@ -39,8 +40,9 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
  const days=[]
  for(const d of history){
   if(d.status)continue
-  const row={day:d.day}
+  const row={day:d.day,added:d.circuit?.added}
   days.push(row)
+  if(d.error){row.note=d.error;continue}
   const items=d.items
   if(items.length<2||!items.some(v=>v.type==='collect')){row.note='收运记录不足';continue}
   const {routes,unmatched}=replayOrders(items,draft.slots,plan)
@@ -49,7 +51,7 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
   row.end=items.at(-1).start
   if(items.some(v=>!points.has(v.key)||!validPoint(points.get(v.key)))){
    row.roadNote='缺少点位坐标'
-   prepared.push({row,paths:[]})
+   prepared.push({row,circuit:d.circuit,paths:[]})
    continue
   }
   const paths=routes.map(route=>route.slice(1).map((v,i)=>{
@@ -58,7 +60,7 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
    if(!edges.has(key))edges.set(key,[a,b])
    return [a.key,b.key]
   }))
-  prepared.push({row,paths})
+  prepared.push({row,circuit:d.circuit,paths})
  }
  const matrix=await edgeCosts([...edges.values()],true,0,api,signal,
   (n,total)=>progress('道路点对 '+n+' / '+total),openCache,true,onJob)
@@ -70,7 +72,7 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
   return tracks.get(day)
  }
  let done=0
- for(const {row,paths} of prepared){
+ for(const {row,paths,circuit} of prepared){
   signal.throwIfAborted()
   const distances=paths.map(path=>path.reduce((sum,[a,b])=>sum+matrix[a]?.[b]?.meters,0))
   if(distances.length===3&&distances.every(Number.isFinite)){
@@ -78,6 +80,10 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
   }else row.roadNote??='缺少百度路段'
   progress('GPS '+(++done)+' / '+prepared.length+' · '+row.day)
   try{
+   if(circuit){
+    Object.assign(row,await circuitGps(circuit,load,api,signal,openCache))
+    continue
+   }
    const a=parkingDay(row.start),b=parkingDay(row.end)
    const samples=[...(await load(a)).points]
    if(a!==b)samples.push(...(await load(b)).points)

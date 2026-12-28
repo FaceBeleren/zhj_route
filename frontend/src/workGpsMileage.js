@@ -5,7 +5,7 @@ import {edgeCosts} from './workRoadCosts.js'
 const minute=60000
 const jump=(a,b)=>meters(a,b)*3600>150*(b.time-a.time)
 const fail=note=>({gps:null,note})
-export const gpsRule='仅统计首站离开至末站到达。过滤孤立跳点，超过 5 分钟的内部断档按百度道路补算。首尾缺失超过 5 分钟、单段超过 30 分钟、断档合计超过时段的 20%、仍有异常跳点或补算失败时，不计当天 GPS 里程。'
+export const gpsRule='仅累计有效定位区间。过滤孤立跳点，超过 5 分钟的内部断档按百度道路补算。首尾缺失超过 5 分钟、单段超过 30 分钟、断档合计超过时段的 20%、仍有异常跳点或补算失败时，不计当天 GPS 里程。'
 
 function inspect(points,start,end){
  const samples=samplesOf(points).filter(p=>p.time>=start&&p.time<=end)
