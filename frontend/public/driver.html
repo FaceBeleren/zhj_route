@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>收运导航 · 司机端</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#dae4ee;display:grid;place-items:center;height:100dvh;font:15px system-ui,"Microsoft YaHei",sans-serif;color:#14263c}
+main{position:relative;background:#edf1f5;isolation:isolate;width:min(100%,470px);height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+@media(min-width:600px) and (min-height:700px){main{width:405px;height:min(875px,96dvh);border-radius:32px;box-shadow:0 18px 60px #34476233}}
+button,a,.file{cursor:pointer;font:inherit;color:inherit;border:0;background:white;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;min-height:44px;font-weight:600;text-decoration:none;touch-action:manipulation}
+button:active,a:active{filter:brightness(.92)}svg{vertical-align:middle;flex-shrink:0}
+#view{position:relative;flex:1;min-height:140px}#map{position:absolute;width:100%;height:calc(100% + 26px);touch-action:none}
+header,.row{display:flex;align-items:center;gap:10px}.spread{justify-content:space-between}header{position:absolute;top:calc(15px + env(safe-area-inset-top));left:15px;right:15px;background:white;border-radius:18px;padding:9px 11px 9px 15px;font-size:18px;font-weight:750}
+header,aside button,#mode{box-shadow:0 3px 14px #243b5c20,0 1px 3px #243b5c12}
+#load{background:#ebf3ff;color:#1162e8;font-size:14px;min-height:38px;padding:0 11px;border-radius:11px}
+#mode{position:absolute;bottom:17px;left:16px;min-height:35px;font-size:13px;border-radius:25px;padding:0 12px}
+aside{position:absolute;bottom:16px;right:15px;display:grid;gap:9px}aside button{width:43px;padding:0}aside button:last-child{color:#1368f6}
+section{background:white;border-radius:26px 26px 0 0;padding:10px 20px calc(18px + env(safe-area-inset-bottom));position:relative;box-shadow:0 -5px 24px #30486512;max-height:60%;overflow:auto}
+section:before{content:"";display:block;margin:0 auto 14px;width:38px;height:4px;border-radius:4px;background:#dfe4eb}
+h2{font-size:21px;margin:0;letter-spacing:-.5px;overflow-wrap:anywhere}small,p{font-size:13px;color:#66778d;line-height:1.65}p{margin:6px 0 14px}
+.link{color:#50667f;font-size:14px;padding:0;min-height:34px;white-space:nowrap}
+#metrics{margin:9px 0 17px;color:#697b90;font-size:14px;display:flex;align-items:baseline;gap:5px}
+#metrics b{color:#182a42;font-size:19px}i{height:12px;width:1px;background:#dbe2eb;margin:0 8px}
+#next{background:#f3f7fd;border-radius:15px;padding:12px;gap:12px;margin-bottom:15px}
+.num{background:#1b6df5;color:white;font-weight:bold;border-radius:50%;width:32px;height:32px;display:grid;place-items:center;flex:none}
+.grow{flex:1;min-width:0}.name{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.primary,.file{background:#1266f5;color:white;font-size:18px;min-height:55px;flex:1;width:100%;box-shadow:0 5px 12px #176cf42b}
+.secondary{background:#edf3fb;color:#305479;min-height:50px}
+dialog{border:0;color:inherit;border-radius:23px;width:min(92%,374px);max-height:82dvh;padding:19px}dialog::backdrop{background:#0f233957}
+.item{display:flex;width:100%;align-items:center;gap:11px;padding:13px 2px;text-align:left;border-bottom:1px solid #edf1f6;border-radius:0;overflow-wrap:anywhere}
+dialog .secondary,select{width:100%;margin-top:12px}select{font:inherit;border-radius:10px;padding:10px;border:1px solid #ccd6e2;margin-bottom:12px}
+#hint{position:absolute;top:calc(84px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#173759;color:white;font-size:13px;border-radius:12px;padding:8px 12px;width:max-content;max-width:90%;pointer-events:none}
+@media(max-height:680px){section{padding:8px 15px 12px}section:before{margin-bottom:5px}#metrics{margin:3px 0 8px}#next{padding:8px;margin-bottom:9px}.primary{min-height:47px}}
+</style>
+<main>
+<div id="view"><svg id="map" aria-label="收运路线示意图"></svg>
+<header class="spread"><span class="row" id="brand"></span><button id="load"></button></header>
+<button id="mode"></button><aside><button aria-label="全程视图" id="fit"></button><button aria-label="跟随车辆" id="focusCar"></button></aside>
+<div id="hint" hidden></div></div>
+<section id="panel"></section>
+<dialog id="modal"></dialog><input hidden id="file" type="file" accept=".xlsx,.csv,.json">
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const icons={
+ pause:'M8 5v14M16 5v14',truck:'M2 5h12v12H8m-4 0H2V5m12 4h4l4 5v3h-2m-4 0h-2M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0m12 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8 8v6m-3-3h6',
+ load:'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
+ fit:'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 13l3-4 5 5',
+ gps:'M12 2v3m0 14v3M2 12h3m14 0h3M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ list:'M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1',
+ go:'M3 10 21 3l-7 18-3-8z',check:'M4 12l5 5L20 6',close:'M6 6l12 12M6 18 18 6',play:'M7 4v16l13-8z'
+}
+function icon(k,s=21,c='currentColor'){return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${['go','play'].includes(k)?c:'none'}" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[k]}"/></svg>`}
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+$('brand').innerHTML=icon('truck',29,'#1266f5')+'收运导航'
+$('load').innerHTML=icon('load',17)+'导入路线'
+$('fit').innerHTML=icon('fit')
+$('focusCar').innerHTML=icon('gps')
+const sample={name:'城东片区 · 早班线',demo:true,points:['锦绣花园北门','文华苑东区','市民公园南门','春晖里西门','滨河新村','城东中转站'].map((name,i)=>({name,role:i===5?'中转站':'收集点'}))}
+const paths=[[[62,443],[62,375],[126,375]],[[126,375],[208,375],[208,307]],[[208,307],[208,255],[106,255]],[[106,255],[73,255],[73,169],[156,169]],[[156,169],[284,169],[284,223]],[[284,223],[319,223],[319,120]]]
+let route,points,legs,idx,pos,phase,watch=null,gps=null,progress,follow,clock,notice,center,zoom=1
+const len=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1])
+const lengthOf=p=>p.slice(1).reduce((s,b,i)=>s+len(p[i],b),0)
+function locationXY(lng,lat){
+ const p=points[0]
+ return [(lng-p.lng)*111320*Math.cos(p.lat*Math.PI/180),(p.lat-lat)*111320]
+}
+function loadRoute(r){
+ stopGps()
+ route=r;points=r.points
+ if(r.demo) legs=paths
+ else{
+ const xy=points.map(p=>locationXY(p.lng,p.lat))
+ legs=xy.map((p,i)=>[xy[i-1]||[-60,100],p])
+ }
+ idx=0;phase='ready';progress=0;pos=legs[0][0];overview();render()
+}
+function overview(){follow=false;center=null;zoom=1;draw()}
+$('fit').onclick=overview
+$('focusCar').onclick=()=>{follow=true;center=null;zoom=1;draw()}
+function hint(msg){clearTimeout(notice);$('hint').textContent=msg;$('hint').hidden=false;notice=setTimeout(()=>$('hint').hidden=true,3500)}
+// 离线示例街区，坐标仅供模拟
+function streets(){
+ let s='<rect x="-2000" y="-2000" width="4400" height="4500" fill="#e9edf2"/>'
+ for(let x=-400;x<800;x+=51)for(let y=-300;y<800;y+=37){
+ s+=`<rect x="${x}" y="${y}" width="46" height="32" rx="4" fill="#f4f5f7"/><path d="M${x+6} ${y+8}h23m5 0h6m-34 14h9m5 0h20" stroke="#e5e9ee" stroke-width="7"/>`
+ }
+ s+='<path fill="#b9e7ce" d="M-90 178H62v67H-90zM83 179h114v64H83zM221 391h90v91h-90zM-40 270H25v95h-65z"/><path d="M85 220Q133 182 152 212T197 208M254 388l42 85" fill="none" stroke="#e6f6dd" stroke-width="5"/><path d="M390 -200Q330 90 377 206T296 392T354 800" stroke="#aadbf9" stroke-width="38" fill="none"/>'
+ for(const [d,w] of [['M-300 77H650M-300 307H650M-300 465H650M18 -300V800M122 -300V169M163 255V700M256 250V690M-300 120H320M284 0V255M284 223H600M-300 419H163',7],['M-200 169H600M-200 255H550M-200 375H530M73 -200V255M62 255V800M208 -200V800M319 -300V335L460 600',15],['M-300 535Q130 500 297 323L590 0',10]]){
+ s+=`<path d="${d}" stroke="#d9dfe7" stroke-width="${w+2}" fill="none"/><path d="${d}" stroke="${w===10?'#ffe8ac':'white'}" stroke-width="${w}" fill="none"/>`
+ }
+ for(const [x,y,t,a=0,c='#8391a1'] of [[134,215,'市民公园',0,'#398960'],[131,310,'文 华 路'],[260,123,'春 晖 路'],[65,323,'锦 绣 路',-90],[211,209,'东 城 路',-90],[129,351,'锦绣花园'],[264,278,'文华苑'],[140,428,'实验小学'],[265,447,'东湖公园',0,'#398960'],[374,164,'清 水 河',79,'#4196bf'],[270,197,'滨河新村'],[39,145,'春晖里'],[34,223,'绿地',0,'#398960'],[318,277,'滨 河 路',-90]]){
+ s+=`<text transform="translate(${x} ${y}) rotate(${a})" fill="${c}" font-size="11" text-anchor="middle">${t}</text>`
+ }
+ return s
+}
+const base=streets()
+const map=$('map')
+let scale
+function draw(){
+ if(!route)return
+ const w=map.clientWidth,h=map.clientHeight,all=legs.flat().concat([pos])
+ const xs=all.map(p=>p[0]),ys=all.map(p=>p[1])
+ const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys)
+ const padTop= $('view').querySelector('header').offsetTop+85
+ scale=zoom*(follow?(route.demo?1.55:.85):Math.min((w-100)/Math.max(1,right-left),(h-padTop-110)/Math.max(1,bottom-top),2))
+ scale=Math.max(.000001,scale)
+ const [cx,cy]=center||(follow?pos:[(left+right)/2,(top+bottom)/2])
+ const tx=w/2-cx*scale,ty=(h+padTop-110)/2-cy*scale
+ const xy=p=>[p[0]*scale+tx,p[1]*scale+ty]
+ let s='<defs><pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" stroke="#dce4ec" fill="none"/></pattern></defs>'
+ s+=route.demo?`<g transform="translate(${tx} ${ty}) scale(${scale})">${base}</g>`:'<rect width="100%" height="100%" fill="url(#grid)"/>'
+ const line=(p,color,width)=>`<polyline points="${p.map(xy).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`
+ const path=legs.flat()
+ s+=line(path,'white',12)+line(path,'#1658ce',8)+line(path,'#408cff',5)
+ if(idx)s+=line(legs.slice(0,idx).flat(),'#83b9ad',8)
+ if(watch!==null&&idx<points.length)s+=line([pos,legs[idx].at(-1)],'#00ac89',5)
+ for(let i=0;i<legs.length;i++){
+ const [x,y]=xy(legs[i].at(-1)),done=i<idx,last=i===points.length-1
+ s+=`<g transform="translate(${x} ${y})"><circle r="16" cy="2" fill="#15365626"/><circle r="14.5" fill="${done?'#829ba7':last?'#f17a34':'#009975'}" stroke="white" stroke-width="3"/><text text-anchor="middle" y="5" fill="white" font-weight="bold" font-size="14">${done?'✓':i+1}</text></g>`
+ }
+ const [x,y]=xy(pos)
+ const target=watch!==null?legs[idx]?.at(-1):legs[idx]?.find((p,j)=>j&&lengthOf(legs[idx].slice(0,j+1))>progress)||legs[idx]?.at(-1)
+ const bearing=target?Math.atan2(target[0]-pos[0],pos[1]-target[1])*180/Math.PI:0
+ s+=`<g transform="translate(${x} ${y}) rotate(${bearing})"><circle r="31" fill="#287cff26"/><circle r="21" fill="white"/><circle r="18" fill="#1168ff"/><path d="M0 -13L11 11 0 6 -11 11Z" fill="white"/></g>`
+ map.innerHTML=s
+}
+new ResizeObserver(draw).observe(map)
+map.onwheel=e=>{e.preventDefault();zoom=Math.min(12,Math.max(.5,zoom*(e.deltaY<0?1.2:.83)));draw()}
+let drag
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);drag=e}
+map.onpointermove=e=>{
+ if(!drag)return
+ const matrix=map.querySelector('polyline').points[0]
+ const anchor=legs[0][0]
+ center=[anchor[0]+(map.clientWidth/2-matrix.x+drag.clientX-e.clientX)/scale,anchor[1]+((map.clientHeight+$('view').querySelector('header').offsetTop-25)/2-matrix.y+drag.clientY-e.clientY)/scale]
+ drag=e;draw()
+}
+map.onlostpointercapture=()=>drag=null
+const factor=()=>route.demo?4:1
+const distance=()=>watch!==null?len(pos,legs[idx].at(-1)):Math.max(0,lengthOf(legs[idx])-progress)*factor()
+const fmt=m=>m>=1000?(m/1000).toFixed(1)+' km':Math.round(m)+' m'
+function guidance(){
+ const active=phase==='moving'&&route.demo
+ $('brand').parentElement.style.cssText=active?'background:#08795f;color:white':''
+ $('load').style.display=active?'none':''
+ if(!active){
+ $('brand').innerHTML=icon('truck',29,'#1266f5')+'收运导航'
+ return
+ }
+ const leg=legs[idx]
+ let d=progress
+ for(let i=1;i<leg.length;i++){
+ const a=leg[i-1],b=leg[i],c=leg[i+1],l=len(a,b)
+ if(d>=l){d-=l;continue}
+ const right=c&&(b[0]-a[0])*(c[1]-b[1])>(b[1]-a[1])*(c[0]-b[0])
+ const msg=c?(right?'右转':'左转'):'到达目的地'
+ $('brand').innerHTML=`<svg width="35" height="36" viewBox="0 0 32 32"><path d="${c?'M7 29V15Q7 10 12 10H26M19 3L26 10 19 17':'M16 29V4M6 14L16 4 26 14'}" transform="scale(${c&&!right?-1:1} 1) translate(${c&&!right?-32:0} 0)" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/></svg>${Math.ceil((l-d)*4)} 米后${msg} <span style="font-size:12px;opacity:.8">模拟导航</span>`
+ break
+ }
+}
+function render(){
+ guidance()
+ draw()
+ const live=watch!==null,done=phase==='done',p=points[idx],ready=phase==='ready',arrived=phase==='arrived'
+ $('mode').innerHTML=icon(live?'gps':'play',15,live?'#009975':'#1266f5')+(live?(gps?'实时定位':'定位中…'):'模拟行驶')
+ const total=legs.reduce((sum,l,i)=>sum+(!route.demo&&i===0?0:lengthOf(l)),0)*factor()
+ const label=done?'重新演示':ready?'开始导航':arrived?(/中转|处置|卸料|终点|返场|停车/.test(p.role)?'确认到站':'确认收运')+(idx===points.length-1?' · 结束':' · 下一站'):phase==='paused'?'继续行驶':live?'打开百度地图':'暂停行驶'
+ $('panel').innerHTML=`<div class="row spread"><h2>${esc(route.name)}</h2><button class="link" id="list">${icon('list',18)}点位列表</button></div>
+ <div id="metrics">${ready?`<b>${points.length}</b> 个点位<i></i><b>${(total/1000).toFixed(1)}</b> km${route.demo?`<i></i>约 <b>${Math.ceil(total/300+points.length*2)}</b> 分钟`:' · 点间直线'}`:`已完成 <b>${idx} / ${points.length}</b> 站<i></i>${done?'全程完成':arrived?'已到达':phase==='paused'?'已暂停':live?'定位导航':'模拟行驶中'}`}</div>
+ <div id="next" class="row"><span class="num" style="background:${done||arrived?'#009975':'#176bf5'}">${done?'✓':idx+1}</span>
+ <div class="grow"><small>${done?'本次任务':ready?'首站':arrived?'当前站':'前往'} · ${done?'已结束':esc(p.role)}</small><div class="name">${done?'全部点位已完成':esc(p.name)}</div></div>
+ ${done?'':`<div style="text-align:right"><small>${arrived?'到站':route.demo?'距此':'直线距离'}</small><div id="distance" class="name">${arrived?'✓':live&&!gps?'定位中':fmt(distance())}</div></div>`}</div>
+ <div class="row">${!ready&&!done?`<button class="secondary" id="end">退出</button>`:''}
+ ${live&&!ready&&!arrived&&!done?`<a class="primary" target="_blank" rel="noopener" href="https://api.map.baidu.com/direction?origin=我的位置&destination=latlng:${p.lat},${p.lng}|name:${encodeURIComponent(p.name)}&mode=driving&coord_type=${route.coord}&region=${encodeURIComponent(route.city||'全国')}&output=html">百度导航 ↗</a><button class="secondary" id="manual">已到站</button>`:`<button class="primary" id="action">${icon(arrived?'check':ready?'go':phase==='moving'?'pause':'play')}${label}</button>`}</div>`
+ $('list').onclick=list
+ if($('end'))$('end').onclick=()=>popup('退出本次导航？','<p>本次进度将清空，保留当前路线。</p><button class="primary" id="exit">退出导航</button>',()=>{$('exit').onclick=()=>{modal.close();loadRoute(route)}})
+ if($('manual'))$('manual').onclick=()=>{phase='arrived';render()}
+ if($('action'))$('action').onclick=()=>{
+ if(done)return loadRoute(route)
+ if(phase==='moving'){phase='paused';return render()}
+ if(live&&!gps&&!arrived)return hint('请等待定位，或切回模拟行驶')
+ if(arrived){
+ idx++;progress=0
+ if(idx===points.length){phase='done';stopGps();overview();return render()}
+ }
+ phase='moving';follow=true;center=null;zoom=1;clock=performance.now()
+ if(live&&gps&&distance()<40&&gps.accuracy<=60)phase='arrived'
+ render()
+ }
+}
+setInterval(()=>{
+ if(phase!=='moving'||watch!==null||modal.open)return
+ const now=performance.now(),leg=legs[idx],total=lengthOf(leg)
+ progress+=Math.min(now-clock,150)*total/6000;clock=now
+ if(progress>=total){phase='arrived';pos=leg.at(-1);render();return}
+ let d=progress
+ for(let i=1;i<leg.length;i++){
+ const a=leg[i-1],b=leg[i],l=len(a,b)
+ if(d<l){pos=a.map((v,j)=>v+(b[j]-v)*d/l);break}
+ d-=l
+ }
+ $('distance').textContent=fmt(distance());guidance();draw()
+},60)
+const modal=$('modal')
+function popup(title,html,bind){
+ modal.innerHTML=`<div class="row spread"><h2>${title}</h2><button id="close" aria-label="关闭">${icon('close')}</button></div>${html}`
+ $('close').onclick=()=>modal.close()
+ bind?.();modal.showModal();modal.scrollTop=0
+}
+function list(){
+ popup('点位列表',points.map((p,i)=>`<div class="item"><span class="num" style="background:${i<idx?'#009975':i===idx?'#176bf5':'#8597af'}">${i<idx?'✓':i+1}</span><div class="grow">${esc(p.name)}<br><small>${esc(p.role)}</small></div><small>${i<idx?'已完成':i===idx?'当前':'待执行'}</small></div>`).join(''))
+}
+function stopGps(){
+ if(watch!==null)navigator.geolocation.clearWatch(watch)
+ watch=null;gps=null
+}
+// 浏览器 WGS84 定位近似换算到所选平面坐标系
+function project(lng,lat){
+ if(route.coord==='wgs84'||lng<72||lng>138||lat<1||lat>56)return [lng,lat]
+ const {sin,cos,PI,sqrt,abs,atan2,hypot}=Math,x=lng-105,y=lat-35,r=lat*PI/180
+ const wave=(a,b,t)=>2/3*(a*sin(t*PI)+b*sin(t*PI/3))
+ const common=2/3*(20*sin(6*x*PI)+20*sin(2*x*PI))
+ const dy=-100+2*x+3*y+.2*y*y+.1*x*y+.2*sqrt(abs(x))+common+wave(20,40,y)+2/3*(160*sin(y*PI/12)+320*sin(y*PI/30))
+ const dx=300+x+2*y+.1*x*x+.1*x*y+.1*sqrt(abs(x))+common+wave(20,40,x)+2/3*(150*sin(x*PI/12)+300*sin(x*PI/30))
+ const e=.006693421622965943,m=1-e*sin(r)**2
+ const a=lng+dx*180*sqrt(m)/(6378245*cos(r)*PI),b=lat+dy*180*m**1.5/(6378245*(1-e)*PI)
+ if(route.coord==='gcj02')return [a,b]
+ const z=hypot(a,b)+.00002*sin(b*PI*3000/180),theta=atan2(b,a)+.000003*cos(a*PI*3000/180)
+ return [z*cos(theta)+.0065,z*sin(theta)+.006]
+}
+$('mode').onclick=()=>{
+ if(phase!=='ready')return hint('请先退出当前导航再切换定位模式')
+ if(watch!==null)return loadRoute(route)
+ if(route.demo)return importDialog()
+ if(!navigator.geolocation)return hint('请使用 HTTPS 或本机 localhost 开启定位')
+ watch=navigator.geolocation.watchPosition(({coords:c})=>{
+ if(watch===null)return
+ gps=c;pos=locationXY(...project(c.longitude,c.latitude));if(idx===0)legs[0][0]=pos
+ if(phase==='moving'&&distance()<40&&c.accuracy<=60)phase='arrived'
+ render()
+ },()=>{if(phase==='ready'){loadRoute(route);hint('无法定位，请检查权限和 HTTPS 环境，已回到模拟模式')}else{gps=null;render();hint('定位中断，已保留进度，请检查定位权限')}},{enableHighAccuracy:true,timeout:15000})
+ render()
+}
+function importDialog(){
+ if(phase!=='ready'&&phase!=='done')return hint('请先退出当前导航再导入')
+ popup('导入收运路线',`<p>选择规划导出的 Excel 点位明细、CSV 或 JSON 数组。每站需包含点位名称、经度、纬度，按顺序列或文件顺序执行。</p>
+ <small>路线坐标系</small><select id="coord"><option value="bd09ll">百度 BD-09</option><option value="gcj02">高德 GCJ-02</option><option value="wgs84">GPS WGS-84</option></select>
+ <label class="file" for="file">选择文件</label>
+ <button class="secondary" id="example">使用内置示例路线</button>
+ <p>示例街区为虚构地图。导入后默认模拟，起点为模拟位置。点击「模拟行驶」启用手机定位，按直线距离 40 米内提示到站。实际道路请使用百度导航。</p>
+ <a class="link" download="路线模板.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent('\ufeff路线,顺序,点位名称,经度,纬度,点位角色\n早班线,1,一号收集点,116.414,39.915,收运点\n早班线,2,二号收集点,116.416,39.919,收运点')}">下载 CSV 模板</a>`,()=>{
+ $('example').onclick=()=>{modal.close();loadRoute(sample)}
+ })
+}
+$('load').onclick=importDialog
+function csv(s){
+ let rows=[],row=[],v='',quoted=false
+ for(let i=0;i<=s.length;i++){
+ const c=s[i]
+ if(c==='"'){
+ if(quoted&&s[i+1]==='"'){v+='"';i++}else quoted=!quoted
+ }else if(!quoted&&(c===','||c==='\n'||c===undefined)){
+ row.push(v.trim());v=''
+ if(c!==','){if(row.some(Boolean))rows.push(row);row=[]}
+ }else v+=c
+ }
+ if(quoted)throw Error('CSV 引号未闭合')
+ return rows
+}
+// 只解析 OOXML 工作表和共享字符串
+async function sheets(file){
+ const data=await file.arrayBuffer(),dv=new DataView(data)
+ const u16=i=>dv.getUint16(i,true),u32=i=>dv.getUint32(i,true)
+ let end=data.byteLength-22
+ while(end>=0&&u32(end)!==0x06054b50)end--
+ if(end<0)throw Error('请使用标准 xlsx 文件')
+ const entries={},decoder=new TextDecoder()
+ let size=0
+ for(let i=u32(end+16);i<end&&u32(i)===0x02014b50;){
+ const name=decoder.decode(new Uint8Array(data,i+46,u16(i+28)))
+ if(/^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(name)){
+ const j=u32(i+42),start=j+30+u16(j+26)+u16(j+28)
+ size+=u32(i+24)
+ if(size>32000000)throw Error('表格过大，请导出单条路线')
+ entries[name]={start,end:start+u32(i+20),compressed:u16(i+10)===8}
+ }
+ i+=46+u16(i+28)+u16(i+30)+u16(i+32)
+ }
+ async function xml(entry){
+ const blob=new Blob([data.slice(entry.start,entry.end)])
+ const src=entry.compressed?await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():await blob.text()
+ return new DOMParser().parseFromString(src,'application/xml')
+ }
+ const shared=entries['xl/sharedStrings.xml']
+ const strings=shared?Array.from((await xml(shared)).getElementsByTagName('si'),n=>n.textContent):[]
+ const tables=[]
+ for(const [name,entry] of Object.entries(entries)){
+ if(!name.includes('worksheets'))continue
+ const doc=await xml(entry),rows=[]
+ for(const row of doc.getElementsByTagName('row')){
+ const cells=[]
+ for(const c of row.getElementsByTagName('c')){
+ let col=0
+ for(const l of c.getAttribute('r').match(/^[A-Z]+/)[0])col=26*col+l.charCodeAt(0)-64
+ cells[col-1]=c.getAttribute('t')==='s'?strings[+c.textContent]:c.textContent.trim()
+ }
+ rows.push(cells)
+ }
+ if(rows[0]?.includes('经度')&&rows[0].includes('点位名称'))tables.push([name,rows])
+ }
+ return tables
+}
+$('file').onchange=async e=>{
+ const file=e.target.files[0];e.target.value=''
+ if(!file)return
+ const coord=$('coord').value
+ try{
+ if(file.size>12000000)throw Error('文件过大，请拆分路线')
+ const groups=new Map()
+ function add(r,sheet=''){
+ const role=r.点位角色||r.role||r.设施类型||'收集点'
+ if(['经过不收','起点','START'].includes(role))return
+ const name=String(r.点位名称||r.facilityName||r.name||'').trim()
+ const lng=r.经度??r.longitude??r.lng,lat=r.纬度??r.latitude??r.lat
+ if(!name||!String(lng??'').trim()||!String(lat??'').trim()||!(Math.abs(+lng)<=180&&Math.abs(+lat)<=90))throw Error('请检查点位名称和经纬度 '+name)
+ const key=[sheet,r.方案,r.路线||r.routeName||file.name.split('.')[0],r.车辆,r.第几趟?'第'+r.第几趟+'趟':''].filter(Boolean).join(' · ')
+ if(!groups.has(key))groups.set(key,{name:key,coord,points:[]})
+ groups.get(key).points.push({name,lng:+lng,lat:+lat,role:String(role),order:Number(r.顺序??r.order??0)})
+ }
+ if(/\.json$/i.test(file.name)){
+ const obj=JSON.parse(await file.text())
+ for(const r of obj.points||obj)add(r)
+ }else{
+ const tables=/\.xlsx$/i.test(file.name)?await sheets(file):[['',csv((await file.text()).replace(/^\uFEFF/,''))]]
+ for(const [name,[head,...rows]] of tables){
+ for(const row of rows)if(row.some(Boolean))add(Object.fromEntries(Array.from(head||[],(k,i)=>[k,row[i]])),tables.length>1?name:'')
+ }
+ }
+ const routes=[...groups.values()]
+ if(!routes.length)throw Error('未找到可执行点位，请选含经纬度的明细表')
+ function choose(r){
+ r.points.sort((a,b)=>a.order-b.order)
+ modal.close();loadRoute(r);hint('已导入 · 点击左下角可启用实时定位')
+ }
+ if(routes.length===1)choose(routes[0])
+ else popup('选择本次路线',routes.map(r=>`<button class="item">${esc(r.name)} · ${r.points.length} 站</button>`).join(''),()=>modal.querySelectorAll('.item').forEach((b,i)=>b.onclick=()=>choose(routes[i])))
+ }catch(err){popup('导入失败','<p>'+esc(err.message)+'</p><button class="secondary" id="retry">重新选择文件</button>',()=>$('retry').onclick=importDialog)}
+}
+loadRoute(sample)
+</script>
+</html>
