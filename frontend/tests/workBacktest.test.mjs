@@ -46,7 +46,7 @@ test('跨日取两天 GPS，有向 OD 同口径比较，日期与累计联动',a
 test('同日对比只取 GPS 和道路均有效的日期，调序效果按全部道路有效日统计',()=>{
  const paired=pairedMileage([{actual:100,experience:140,optimized:99,gps:120,unmatched:0},
   {actual:20,optimized:25,gps:null},{gps:200},{note:'记录不足'}])
- assert.deepEqual([paired.gpsDays,paired.gps,paired.actual,paired.optimized,paired.shorter,paired.longer],[1,120,100,99,1,1])
+ assert.deepEqual([paired.gpsDays,paired.gps,paired.actual,paired.optimized,paired.shorter,paired.longer],[1,120,100,99,1,0])
 })
 
 const gapTrack=Array.from({length:61},(_,i)=>sample(i*2)).filter((_,i)=>i<=10||i>=21)

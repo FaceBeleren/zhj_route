@@ -2,7 +2,7 @@ import {circuitGps} from './workCircuit.js'
 import {validPoint} from './parkingOwnership.js'
 import {windows} from './workRouteOptimize.js'
 import {edgeCosts} from './workRoadCosts.js'
-import {gpsMileage,gpsSummary} from './workGpsMileage.js'
+import {gpsMileage,gpsSummary,comparable} from './workGpsMileage.js'
 import {parkingDay} from './parkingTimeline.js'
 
 export function dayInput(day,rows){
@@ -237,10 +237,10 @@ export async function compareDays(days,params,car,api,signal,progress,save,openC
 }
 
 export function dailySummary(days){
- const results=days.map(d=>d.result).filter(r=>Number.isFinite(r?.before)&&Number.isFinite(r?.after))
- const gps=results.filter(r=>Number.isFinite(r.gps))
+ const results=days.map(d=>d.result).filter(comparable)
+
  const sum=(list,key)=>list.length?list.reduce((s,r)=>s+r[key],0):null
  const before=sum(results,'before'),after=sum(results,'after')
- return {...gpsSummary(gps),before,after,saving:results.length?before-after:null,gps:sum(gps,'gps'),gpsDays:gps.length,
+ return {...gpsSummary(results),before,after,saving:results.length?before-after:null,gps:sum(results,'gps'),gpsDays:results.length,
   count:results.length,improved:results.filter(r=>r.after<r.before).length}
 }

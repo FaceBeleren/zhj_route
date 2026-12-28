@@ -60,7 +60,7 @@ test('日与日相互独立，GPS 缺失不计为零，汇总排除未完成日'
  }
  await compareDays([d,second],{},'car',api,new AbortController().signal,()=>{},(_,result)=>results.push({result}))
  const summary=dailySummary([...results,{result:{error:'失败'}},{}])
- assert.deepEqual(summary,{count:2,improved:1,before:1000,after:800,saving:200,gps:null,gpsDays:0})
+ assert.deepEqual(summary,{count:0,improved:0,before:null,after:null,saving:null,gps:null,gpsDays:0})
  assert.deepEqual(results[0].result.order,[0,2,1,3])
  assert.deepEqual(results[1].result.order,[0,1,2,3])
 })

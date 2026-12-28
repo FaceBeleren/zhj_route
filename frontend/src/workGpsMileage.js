@@ -77,13 +77,23 @@ export function gpsCaption(summary){
   summary.gpsFiltered?'过滤跳点 '+summary.gpsFiltered+' 个':''].filter(Boolean).join(' · ')
 }
 
-// 未计算、已排除或没有道路结果的日期不属于可比日期。断档补算成功仍是有效估算。
-export function missingGps(rows){
- const missing=new Map()
+// 两组对标共用相同的作业日。未执行的日期保留在操作区，断档补算成功仍然可比。
+export function comparable(r){
+ return Number.isFinite(r?.before??r?.actual)&&Number.isFinite(r?.after??r?.optimized)&&Number.isFinite(r?.gps)
+}
+
+export function excludedMileage(rows){
+ const excluded=new Map()
  for(const row of rows){
-  const r=row.result??row
-  if(!Number.isFinite(r.before??r.actual)||!Number.isFinite(r.after??r.optimized)||Number.isFinite(r.gps))continue
-  missing.set(row.day,r.note||'缺少有效的全程 GPS 里程')
+  const r='result' in row?row.result:row
+  if(!r||comparable(r)||!('result' in row||'actual' in r||'gps' in r||r.note||r.roadNote||r.error))continue
+  excluded.set(row.day,r.error||r.roadNote||r.note||'缺少有效的全程 GPS 或道路里程')
  }
- return missing
+ return excluded
+}
+
+export function mileageChange(base,after){
+ if(!Number.isFinite(base)||!Number.isFinite(after))return '—'
+ const diff=Math.round(base-after)
+ return diff===0?'持平':(diff>0?'少走 ':'多走 ')+(Math.abs(diff)/1000).toFixed(3)+' km'
 }

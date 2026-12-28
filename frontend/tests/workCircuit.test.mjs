@@ -35,18 +35,25 @@ test('回场后再次出车去处理厂不算早班卸料，缺出车定位只�
  assert.match(missing.note,/出车/)
 })
 
-import {missingGps} from '../src/workGpsMileage.js'
+import {excludedMileage,mileageChange} from '../src/workGpsMileage.js'
 import {dailySummary} from '../src/workDailyOptimize.js'
-test('两种回测均提示缺失 GPS 的日期，补算成功和未执行日期不标黄',()=>{
+test('两种回测单列 GPS 或道路缺失日期，补算成功和未执行日期不排除',()=>{
  const rows=[{day:'12-06',actual:20,optimized:18,gps:null,note:'未识别出车定位'},
   {day:'12-09',actual:30,optimized:27,note:'未核实卸料'},
   {day:'12-10',actual:10,optimized:9,gps:11,gpsGaps:1,note:'补算成功'},
   {day:'12-11',actual:0,optimized:0,gps:0}]
  const days=rows.map(({day,actual,optimized,...rest})=>({day,result:{before:actual,after:optimized,...rest}}))
  days.push({day:'未计算'},{day:'不可用',result:{error:'道路缺失'}})
- assert.deepEqual([...missingGps(rows)],[['12-06','未识别出车定位'],['12-09','未核实卸料']])
- assert.deepEqual(missingGps(days),missingGps(rows))
- assert.equal(dailySummary(days).count,4)
+ assert.deepEqual([...excludedMileage(rows)],[['12-06','未识别出车定位'],['12-09','未核实卸料']])
+ assert.deepEqual([...excludedMileage(days)],[...excludedMileage(rows),['不可用','道路缺失']])
+ assert.equal(dailySummary(days).count,2)
  const same=dailySummary(days.filter(d=>Number.isFinite(d.result?.gps)))
  assert.deepEqual([same.count,same.before,same.after,same.gps],[2,10,9,11])
+})
+
+test('与司机 GPS 对比保留增减方向，空值不计为零',()=>{
+ assert.equal(mileageChange(4451566,4335529),'少走 116.037 km')
+ assert.equal(mileageChange(1400,1500),'多走 0.100 km')
+ assert.equal(mileageChange(10,10),'持平')
+ assert.equal(mileageChange(null,10),'—')
 })

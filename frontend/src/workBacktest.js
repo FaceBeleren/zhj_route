@@ -1,6 +1,6 @@
 import {circuitGps} from './workCircuit.js'
 import {validPoint} from './parkingOwnership.js'
-import {gpsMileage,gpsSummary} from './workGpsMileage.js'
+import {gpsMileage,gpsSummary,comparable} from './workGpsMileage.js'
 export {trackLength} from './workGpsMileage.js'
 import {parkingDay} from './parkingTimeline.js'
 import {edgeCosts} from './workRoadCosts.js'
@@ -106,10 +106,8 @@ export function mileageSummary(days,date){
   unmatched:road.reduce((n,r)=>n+(r.unmatched||0),0),notes:chosen.filter(d=>d.note||d.roadNote)}
 }
 
-export function pairedMileage(days){
- const paired=days.filter(d=>Number.isFinite(d.actual)&&Number.isFinite(d.optimized)&&Number.isFinite(d.gps))
- const summary=mileageSummary(paired)
- const road=days.filter(d=>Number.isFinite(d.actual)&&Number.isFinite(d.optimized))
- return {...summary,shorter:road.filter(d=>d.optimized<d.actual).length,
-  longer:road.filter(d=>d.optimized>d.actual).length}
+export function pairedMileage(days,date){
+ const paired=days.filter(d=>comparable(d)&&(!date||d.day===date))
+ return {...mileageSummary(paired),shorter:paired.filter(d=>d.optimized<d.actual).length,
+  longer:paired.filter(d=>d.optimized>d.actual).length}
 }

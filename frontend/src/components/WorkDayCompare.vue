@@ -32,37 +32,28 @@
   <p v-if="error" role="alert">{{error}}</p>
   <div class="dates">
    <button :class="{active:!current}" @click="date=''">全周期</button>
-   <button v-for="d in days" :key="d.day" :title="missing.has(d.day)?d.day+' · GPS 未计入 · '+missing.get(d.day):d.error||d.result?.error||d.day"
-    :class="{active:d===current,done:d.result?.order,'gps-missing':missing.has(d.day)}" @click="date=d.day">{{d.day.slice(5)}}{{missing.has(d.day)?' ⚠':''}}</button>
+   <button v-for="d in visible" :key="d.day" :title="d.error||d.day"
+    :class="{active:d===current,done:d.result?.order}" @click="date=d.day">{{d.day.slice(5)}}</button>
   </div>
-  <WorkGpsWarning v-if="!current" :missing="missing" @select="date=$event"/>
-  <div class="cards">
-   <article>司机顺序 · 百度 {{summary.count}} 天<b>{{km(summary.before)}}</b></article>
-   <article>优化后 · 百度 {{summary.count}} 天<b>{{km(summary.after)}}</b></article>
-   <article class="gain">节省里程<b>{{km(summary.saving)}} <small v-if="summary.before">{{(100*summary.saving/summary.before).toFixed(1)}}%</small></b></article>
-   <article>{{summary.gpsGaps?'GPS 估算':'GPS 实走'}} · {{summary.gpsDays}} / {{summary.count}} 天<b>{{km(summary.gps)}}</b>
-    <small v-if="gpsCaption(summary)">{{gpsCaption(summary)}}</small>
-    <small v-else-if="current&&missing.has(current.day)">{{missing.get(current.day)}}{{missing.get(current.day).includes('或存在跳点')?'，请重新优化当天':''}}</small></article>
-  </div>
+  <WorkMileageCompare :data="summary" :day="current?.day" :excluded="missing" @select="date=$event"/>
   <div class="bar">
-   <span v-if="!current&&missing.size&&paired.count">同日对比（{{paired.count}} 天）　GPS {{km(paired.gps)}}　司机顺序 · 百度 {{km(paired.before)}}　优化后 · 百度 {{km(paired.after)}}　调序节省 {{km(paired.saving)}}</span>
    <span v-if="current">{{current.day}}　{{current.stops.length}} 次访问　{{current.error||result?.error}}</span>
-   <span v-else>已计算 {{summary.count}} / {{valid.length}} 个可用作业日 · {{summary.improved}} 天缩短</span>
-   <span v-if="!summary.count&&!busy&&!current?.error" class="muted">点击上方优化按钮计算里程。{{current?'当天':'全周期'}}最多 {{pairCount}} 个有向点对，只补算并缓存缺失道路。</span>
+   <span v-else>已处理 {{completed}} / {{valid.length}} 天 · 纳入对比 {{summary.count}} 天 · {{summary.improved}} 天缩短</span>
+   <span v-if="!(current?result:completed)&&!busy&&!current?.error" class="muted">点击上方优化按钮计算里程。{{current?'当天':'全周期'}}最多 {{pairCount}} 个有向点对，只补算并缓存缺失道路。</span>
    <details>
     <summary>计算说明</summary>
-    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，{{circuitRule}}GPS 单独展示有效天数。{{gpsRule}}</p>
+    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，{{circuitRule}}两组均仅统计 GPS 与道路里程同时有效的日期。{{gpsRule}}</p>
     <p>从司机、插入法、局部全排列等顺序出发，尝试单点和连续多点移位、交换、区间反转，沿用历史停靠时长。候选需满足固定趟次、趟内首末及时间窗，预计等待和结束时间不能增加。未校验载重、出入口。无改善时保留原顺序。</p>
-    <p>全周期只合计已成功计算的日期。结果会自动保存，点击“保存作业方案”可另存一个版本。</p>
+    <p>对比 GPS 的差额还受实际选路、定位误差及断档补算影响。结果会自动保存，点击“保存作业方案”可另存一个版本。</p>
    </details>
    <button v-if="current&&!current.error" @click="emit('open-day',current.day,car,false)">查看当天 GPS</button>
   </div>
   <div v-if="!current" class="scroll">
    <table>
-    <thead><tr><th>作业日</th><th>司机顺序</th><th>优化后</th><th>节省</th><th>GPS 里程</th><th>状态</th></tr></thead>
-    <tbody><tr v-for="d in days" :key="d.day">
+    <thead><tr><th>作业日</th><th>司机顺序</th><th>优化后</th><th>调序节省</th><th>GPS 里程</th><th>对比 GPS</th><th>状态</th></tr></thead>
+    <tbody><tr v-for="d in visible" :key="d.day">
      <td><button @click="date=d.day">{{d.day}}</button></td><td>{{km(d.result?.before)}}</td><td>{{km(d.result?.after)}}</td>
-     <td class="gain">{{km(d.result?.before-d.result?.after)}}</td><td>{{km(d.result?.gps)}}</td>
+     <td class="gain">{{km(d.result?.before-d.result?.after)}}</td><td>{{km(d.result?.gps)}}</td><td>{{mileageChange(d.result?.gps,d.result?.after)}}</td>
      <td>{{d.error||d.result?.error||(d.result?status(d.result):'未计算')}}</td>
     </tr></tbody>
    </table>
@@ -103,8 +94,8 @@
 </template>
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
-import WorkGpsWarning from './WorkGpsWarning.vue'
-import {gpsRule,gpsCaption,missingGps} from '../workGpsMileage.js'
+import WorkMileageCompare from './WorkMileageCompare.vue'
+import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {circuitDays,circuitOptions,circuitRule} from '../workCircuit.js'
 import {dayInput,compareDays,dailySummary,dailyPairs} from '../workDailyOptimize.js'
 import {dayRoads} from '../workRoadCosts.js'
@@ -125,8 +116,9 @@ const days=computed(()=>inputs.value.map(d=>{
  const saved=props.work.dayComparison?.[d.key]
  return {...d,result:saved?.signature===d.signature?saved.result:null}
 }))
-const missing=computed(()=>missingGps(days.value))
-const paired=computed(()=>dailySummary(days.value.filter(d=>Number.isFinite(d.result?.gps))))
+const missing=computed(()=>excludedMileage(days.value))
+const visible=computed(()=>days.value.filter(d=>!missing.value.has(d.day)))
+const completed=computed(()=>valid.value.filter(d=>d.result).length)
 const valid=computed(()=>days.value.filter(d=>!d.error))
 date.value=valid.value[0]?.day||''
 const current=computed(()=>days.value.find(d=>d.day===date.value))
@@ -224,12 +216,7 @@ button:disabled{opacity:.5}
 .dates button{padding:6px 8px}
 .done{box-shadow:inset 0 -3px #29a082}
 button.active,.primary{background:#155ebd;color:white;border-color:#155ebd}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
-article{background:#f1f5fb;border-radius:10px;padding:14px}
-article.gain{background:#e8f8f3}
 .gain{color:#087356}
-article b{display:block;font-size:23px;margin-top:6px;font-variant-numeric:tabular-nums}
-article small{font-size:14px}
 .layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(360px,1fr);gap:14px;margin-bottom:10px}
 .scroll{max-height:590px;overflow:auto}
 table{border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
@@ -243,6 +230,4 @@ th{position:sticky;top:0;background:#f2f6fa}
 .red,[role=alert]{color:#b63832}
 .blue{color:#185fc7}
 @media(max-width:960px){.layout{grid-template-columns:1fr}}
-button.gps-missing{background:#ffedac;color:#663900;border-color:#e6b539;box-shadow:none}
-button.gps-missing.active{box-shadow:inset 0 0 0 2px #185ebc}
 </style>
