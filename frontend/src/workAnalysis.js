@@ -34,17 +34,17 @@ export function prepareWork(plan,frequencies=[]){
   const rows=new Map(target.rows.map(r=>['facility:'+r.facilityId,r]))
   const config=new Map(frequencies.map(r=>['facility:'+r.facilityId,r]))
   const points=summary.points.map(({key,name,latitude,longitude,added})=>{
-    const row=rows.get(key), f=config.get(key)
+    const row=rows.get(key), f=config.get(row?.libraryPoint?.parent||key)
+    const configured=f?.frequencyPeriod>0 && f.frequencyCollectCount!=null && f.frequencyCollectCount>=0?
+      {period:+f.frequencyPeriod,count:+f.frequencyCollectCount,source:f.frequencySource,...(f.frequencyConfigChanged?{changed:true}:{})}:null
     if(row?.libraryPoint){
       const p=row.libraryPoint,s=p.settings
       return {key,name,latitude,longitude,added:p.added,type:s.type,libraryPointId:p.id,libraryParent:p.parent,
-        bins:s.bins?.length?s.bins:s.capacity>0?[{liter:s.capacity,count:1}]:[],registered:p.registered,configured:p.configured,manual:p.manual,useConfig:p.useConfig,repeatVisits:p.repeatVisits,
+        bins:s.bins?.length?s.bins:s.capacity>0?[{liter:s.capacity,count:1}]:[],registered:p.registered,configured:f?configured:p.configured,manual:s.estimation?.manual??(s.estimation?null:p.manual),useConfig:s.estimation?.useConfig??p.useConfig,repeatVisits:s.repeatVisits??p.repeatVisits,
         registeredRules:p.registeredRules,rules:s.rules,minutes:s.minutes,schedule:s.schedule,savedSchedule:s.schedule,libraryRevision:p.revision}
     }
     const bins=buckets(row?.containerInfo)
     if(!bins.length && row?.estimatedVolumeLiter>0)bins.push({liter:+row.estimatedVolumeLiter,count:1})
-    const configured=f?.frequencyPeriod>0 && f.frequencyCollectCount!=null && f.frequencyCollectCount>=0?
-      {period:+f.frequencyPeriod,count:+f.frequencyCollectCount,source:f.frequencySource}:null
     return {key,name,latitude,longitude,added,type:typeOf(row,name),bins,configured,manual:null,
       registered:row?.estimatedVolumeLiter || null}
   })

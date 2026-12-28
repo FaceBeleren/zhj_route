@@ -36,6 +36,40 @@ class WorkPersistenceTest {
         body.set("work",work);
         return body;
     }
+    @Test void previewPromotionAndAtomicReview(){
+        WorkLibraryService service=new WorkLibraryService(db,json);
+        ObjectNode request=example(),work=request.with("work");
+        ObjectNode p=(ObjectNode)work.path("points").get(0);
+        p.put("type","collect").put("analysisPosition",true).put("analysisParent","facility:1");
+        p.putArray("bins").addObject().put("liter",660).put("count",6);
+        p.putObject("schedule").put("mode","interval").put("period",2).put("count",1).put("anchor","2026-11-26");
+        work.withArray("records").addObject().put("eventId","a").put("parent","p0").put("location","P1")
+            .put("state","manual").put("longitude",118.001).put("latitude",36);
+        JsonNode first=service.preview(work).get(0);
+        assertEquals(118,first.path("settings").path("longitude").asDouble());
+        assertEquals("facility:1",first.path("parent").asText());
+        assertEquals(0,db.queryForObject("select count(*) from zhj_work_library",Integer.class));
+        request.put("newOnly",true);
+        JsonNode data=service.create(request);
+        String id=data.path("id").asText();
+        assertEquals("p0",data.path("points").get(0).path("analysisKey").asText());
+        assertThrows(IllegalArgumentException.class,()->service.create(request));
+        work.put("libraryId",id);
+        ObjectNode update=data.path("points").get(0).deepCopy();
+        update.with("settings").put("name","edited");
+        request.putArray("updates").add(update);
+        request.putArray("indices").add(99);
+        request.put("last",2);
+        TransactionTemplate tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
+        assertThrows(IllegalArgumentException.class,()->tx.execute(t->service.review(id,request)));
+        assertEquals(data,service.get(id));
+        request.remove("indices");
+        JsonNode saved=service.review(id,request).path("points").get(0).path("settings");
+        assertEquals("edited",saved.path("name").asText());
+        assertEquals(3960,saved.path("capacity").asInt());
+        assertEquals(p.path("schedule"),saved.path("schedule"));
+        assertThrows(IllegalArgumentException.class,()->service.review(id,request));
+    }
     @Test void autosaveAndVersions() throws Exception {
         WorkAnalysisController service=new WorkAnalysisController(db,json);
         ObjectNode data=example();

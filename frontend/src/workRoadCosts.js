@@ -26,8 +26,10 @@ function cache(){
   }
  })
 }
+// 临时分析的位置标识可能包含长事件编号。道路缓存本身按有向坐标查找。
+const pointId=p=>p.key?.startsWith('tmp:')?undefined:p.key?.replace(/^facility:work:/,'')
 const pairData=(a,b)=>({
- fromPointId:a.key?.replace(/^facility:work:/,''),toPointId:b.key?.replace(/^facility:work:/,''),
+ fromPointId:pointId(a),toPointId:pointId(b),
  fromLongitude:a.longitude,fromLatitude:a.latitude,toLongitude:b.longitude,toLatitude:b.latitude
 })
 const post=(api,endpoint,data,signal,geometry)=>api('/api/work-od/'+endpoint+'?geometry='+geometry,{

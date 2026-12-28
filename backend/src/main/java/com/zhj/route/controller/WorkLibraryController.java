@@ -28,6 +28,12 @@ public class WorkLibraryController {
     @PutMapping("/{id}/points")
     public JsonNode batch(@PathVariable String id,@RequestBody JsonNode rows){return service.batch(id,rows);}
 
+    @PostMapping("/preview")
+    public JsonNode preview(@RequestBody JsonNode work){return service.preview(work);}
+
+    @PostMapping("/{id}/review")
+    public JsonNode review(@PathVariable String id,@RequestBody JsonNode body){return service.review(id,body);}
+
     @PostMapping("/{id}/append")
     public JsonNode append(@PathVariable String id,@RequestBody JsonNode body){return service.append(id,body);}
 

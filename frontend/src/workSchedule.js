@@ -16,13 +16,31 @@ export function historical(row){
 export function registered(row,f){
  if(!f?.count||!(f.period===1||f.count===1))return null
  const h=historical(row)
- const anchor=h?.period===f.period?h.anchor:Object.keys(row.counts).filter(d=>row.counts[d]).sort().at(-1)
+ const anchor=h?.period===f.period?h.anchor:Object.keys(row.counts||{}).filter(d=>row.counts[d]).sort().at(-1)
  return {mode:'interval',period:f.period,count:f.count,anchor:anchor||'',weekdays:[]}
+}
+// 配置给出周期内的总次数，不能据此猜出具体星期。
+export function comparison(row){
+ const h=historical(row),f=row.configured
+ if(!f)return h?'历史推断':'待设置'
+ if(f.changed)return '登记有变化'
+ if(!h)return f.count===0?'登记停收':validSchedule(registered(row,f))?'登记参考':'待定日期'
+ const total=h.count*(h.weekdays?.length||1)
+ if(total*f.period!==h.period*f.count)return '频次冲突'
+ if(!h.weekdays?.length&&h.period!==f.period)return '节奏待核'
+ return '一致'
+}
+export function canConfirm(row){
+ return !row.schedule&&!row.useConfig&&!row.manual&&validSchedule(historical(row))&&['一致','历史推断'].includes(comparison(row))
 }
 export function suggestion(row){
  if(row.schedule)return row.schedule
  if(row.useConfig||row.manual)return registered(row,row.useConfig?row.configured:row.manual)
- return historical(row)
+ const h=historical(row)
+ if(h)return h
+ // 多个子位置不能仅凭父级登记自动复制相同任务。
+ if(row.sharedConfig)return null
+ return registered(row,row.configured)
 }
 export function scheduleLabel(s){
  if(!validSchedule(s))return '待确认'

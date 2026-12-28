@@ -13,7 +13,7 @@
     <button :disabled="busy" @click="open(version)">打开</button>
     <button v-if="work" @click="download">导出 JSON</button>
     <button  :disabled="busy || !work" @click="save()">保存作业方案</button>
-    <button class="primary" :disabled="busy||!work" @click="enterLibrary">{{knownLibrary?"进入作业点位库":"保存并生成作业点位库"}} →</button>
+    <WorkLibraryReview v-if="work" :key="work.sourceId" :work="work" :api="api" @view="librarySource={id:work.libraryId}" @saved="save()"/>
    </div>
    <p v-if="busy">正在处理…</p>
    <p v-if="error" role="alert">{{error}}</p>
@@ -32,12 +32,14 @@
   <template v-if="work">
    <div class="metrics">
     <article><span>收运点</span><b>{{total.points}} <small>个</small></b><small>另有 {{unknown}} 个点类型待确认</small></article>
-    <article><span>日均推断收运访问</span><b>{{num(total.visits)}} <small>次</small></b><small>按业务点归纳，同点可多次</small></article>
+    <article><span>日均推断收运访问</span><b>{{num(total.visits)}} <small>次</small></b><small>按作业位置归纳，同点可多次</small></article>
     <article><span>{{total.missing || unknown?'已估点日均量':'估算日均垃圾量'}}</span><b>{{num(total.daily)}} <small>L</small></b><small>历史 {{total.historical}} · 配置 {{total.configured}} · 人工 {{total.manual}} · 待补 {{total.missing}}</small></article>
     <article><span>日均访问耗时</span><b>{{num(total.minutes)}} <small>分钟</small></b><small>含场站等停靠的访问跨度</small></article>
    </div>
    <section class="panel">
-    <nav class="bar"><button v-for="t in (work.libraryId?tabs:tabs.slice(0,5))" :key="t" :class="{active:tab===t}" @click="tab=t">{{t}}</button></nav>
+    <p class="sub">调整只在本方案生效，自动保存不会写入点位库。{{work.libraryId?'需要长期沿用时，点击更新点位库核对差异。':'可直接分析和试排，需要跨周期复用时再保存为作业点位库。'}}</p>
+    <nav class="bar"><button v-for="g in sections" :key="g.name" :class="{active:section===g}" @click="tab=tabs[g.items[0]]">{{g.name}}</button></nav>
+    <div class="bar toolbar" v-if="section.items.length>1"><button v-for="i in section.items" :key="i" :class="{active:tab===tabs[i]}" @click="tab=tabs[i]">{{tabs[i]}}</button></div>
     <WorkDayCompare v-if="tab===tabs[5]" :work="work" :stats="stats" :api="api" @open-day="openRouteDay" @save="work.dayComparison=$event"/>
     <WorkTripPlan @open-day="openRouteDay" v-if="tab===tabs[6]" :work="work" :stats="stats" :api="api" @save-plan="work.tripPlan=$event"/>
     <template v-if="tab===tabs[0]">
@@ -68,9 +70,10 @@
       <select v-model="dayIndex" aria-label="作业日期"><option v-for="(d,i) in work.days" :key="d.day" :value="i">{{d.day}} {{d.status}}</option></select>
       <button :disabled="dayIndex>=work.days.length-1" @click="dayIndex++">后一天</button>
       <select aria-label="车辆" v-model="car"><option v-for="c in work.params.carCodes" :key="c">{{c}}</option></select>
-      <button v-if="work.params.routeId" :disabled="gpsBusy" @click="toggleGps">{{gpsBusy?'正在读取':track.length?'隐藏 GPS':'叠加当日 GPS'}}</button>
+      <button v-if="work.params.routeId" :disabled="gpsBusy" @click="toggleGps">{{gpsBusy?'正在读取':track.length?'隐藏 GPS':'加载 GPS 回放'}}</button>
       <span>{{sequence.length}} 次访问 · {{dailyVisits.length}} 次收运访问 · <template v-if="work.days[dayIndex]?.status">该日未纳入估算</template><template v-else>按实际到访位置估算 {{num(dailyEstimate)}} L{{dailyVisits.some(v=>v.estimate==null)?'（部分缺桶信息）':''}}</template></span>
      </div>
+     <WorkGpsPlayer v-if="track.length&&!librarySource" ref="player" :track="track" :visits="sequence" @frame="moveVehicle" @visit="playingOrder=$event"/>
      <p v-if="gpsNotice">{{gpsNotice}}</p>
      <div class="split">
       <ParkingMap sequence ref="map" :groups="markers" :links="links" :selected="selected" :track="track" @select="select" @clear-selection="selected=''" />
@@ -78,7 +81,7 @@
        <p>{{hasStation?'按中转站 / 处置场停靠推断分趟':'未识别卸料场站，按时间连续展示'}} · {{ignored}} 条未归属、待确认或非收运记录未列入</p>
        <template v-for="(v,i) in sequence" :key="v.events[0].eventId">
         <h4 v-if="hasStation && sequence[i-1]?.trip!==v.trip">第 {{v.trip}} 趟</h4>
-        <button class="visit" :class="{selected:selected===String(v.order)}" @click="select(String(v.order),true)">
+        <button class="visit" :class="{playing:playingOrder===v.order,selected:selected===String(v.order)}" @click="select(String(v.order),true)">
          <b>{{v.order}}</b><span>{{v.name}}<small>{{types[v.type]}} <template v-if="v.tripKnown">· 第 {{v.trip}} 趟第 {{v.rank}} {{detail?'处':'站'}}</template> · {{v.events.length}} 次停车<template v-if="v.estimate!=null"> · {{num(v.estimate)}} L</template></small></span>
          <span>{{time(v.start)}}–{{time(v.end)}}<small>停车 {{num(v.stop)}} / 跨度 {{num(v.span)}} 分</small></span>
         </button>
@@ -98,22 +101,25 @@
     </template>
     <template v-if="tab===tabs[2]">
      <div class="bar toolbar">
-      <select v-model="matrixDetail" aria-label="频次粒度"><option :value="false">岗位点</option><option :value="true">实际停车位置</option></select>
+      <select v-model="matrixDetail" aria-label="频次粒度"><option :value="false">频次对照</option><option :value="true">原始停车分组</option></select>
       <template v-if="planning">
        <input v-model.trim="frequencySearch" placeholder="查找收运位置">
        <label><input type="checkbox" v-model="unconfirmed"> 仅未确认</label>
-       <button v-if="suggested.length" @click="confirmHistory">确认全部历史建议（{{suggested.length}}）</button>
+       <label><input type="checkbox" v-model="conflictsOnly"> 仅看登记差异</label>
+       <button v-if="suggested.length" @click="confirmHistory">确认无冲突的历史建议（{{suggested.length}}）</button>
       </template>
-      <p>数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
+      <p v-if="planning">到访频次按位置统计。公司登记沿用岗位配置，拆分位置仅作父点参考。冲突项请逐个核对，试排会采用未确认的建议。</p><p>数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
      </div>
      <div class="scroll">
-      <table class="matrix"><thead><tr><th>收运点</th><th>到访规律</th><th v-if="planning">规划频次（点击调整）</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
+      <table class="matrix"><thead><tr><th>收运点</th><th v-if="planning">公司登记</th><th>历史到访规律</th><th v-if="planning">登记与历史</th><th v-if="planning">规划频次（点击调整）</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
        <th v-for="d in work.days" :key="d.day" :title="d.day+' '+d.status">{{d.day.slice(5)}}<br/>{{week(d.day)}}</th>
       </tr></thead>
       <tbody><tr v-for="r in matrixRows" :key="JSON.stringify([r.key,r.location])">
        <td><button class="link" @click="r.location?editPosition(r):edit(r)">{{r.location?r.parentName+' · '+r.location+' '+r.name:r.name}}</button></td>
+       <td v-if="planning" :title="r.configured?.source==='HISTORICAL_SCHEDULE'?'统计期岗位排班':r.configured?.source==='ROUTE_BINDING'?'岗位绑定频次':'方案内登记值'">{{freq(r.configured)}} <small v-if="r.configured&&r.sharedConfig">父点参考</small></td>
        <td :title="calendarNote(r.calendar)">{{r.calendar?.label || r.pattern}} <small v-if="deviations(r)" class="warn">偏差 {{deviations(r)}} 天</small></td>
-       <td v-if="planning"><WorkFrequencyCell :r="r" :api="api" :work="work"/></td>
+       <td v-if="planning" :class="{warn:conflict(r)}">{{comparison(r)}}</td>
+       <td v-if="planning"><WorkFrequencyCell :r="r"  :work="work"/></td>
        <td>{{r.active}} / {{r.count}}</td><td>{{num(r.meanGap)}} / {{num(r.medianGap)}} / {{num(r.longest)}}</td>
        <td v-for="(d,i) in work.days" :key="d.day"><button :title="d.day+' '+(d.status || deviation(r,d.day))" :class="[deviation(r,d.day)?'different':'',d.status?'na':r.counts[d.day]>1?'many':r.counts[d.day]?'one':'']" @click="openDay(i,r)">{{d.status?'—':r.counts[d.day]||'·'}}</button></td>
       </tr></tbody></table>
@@ -176,12 +182,12 @@
    </dialog>
    <dialog ref="editor" @close="draft=null">
     <form v-if="draft" @submit.prevent="apply">
-     <h3>{{draft.name}}</h3>
+     <h3>点位设置</h3><label>位置名称 <input required maxlength="120" v-model.trim="draft.name"></label>
      <label>业务类型 <select v-model="draft.type"><option v-for="(v,k) in types" :key="k" :value="k">{{v}}</option></select></label>
      <template v-if="draft.type==='collect'">
       <h4>垃圾桶配置 <small v-if="draft.registered">原登记 {{num(draft.registered)}} L</small></h4>
       <div v-for="(b,i) in draft.bins" class="bar" :key="i">
-       <input type="number" aria-label="单桶升数" min="1" required v-model.number="b.liter" /> L ×
+       <input type="number" aria-label="单桶升数" min="0" step="any" required v-model.number="b.liter" /> L ×
        <input type="number" aria-label="桶数量" min="1" required v-model.number="b.count" /> 个
        <button type="button" @click="draft.bins.splice(i,1)">移除</button>
       </div>
@@ -224,7 +230,10 @@
 import WorkDayCompare from './WorkDayCompare.vue'
 import WorkTripPlan from './WorkTripPlan.vue'
 import WorkFrequencyCell from './WorkFrequencyCell.vue'
-import {historical,validSchedule} from '../workSchedule.js'
+import WorkLibraryReview from './WorkLibraryReview.vue'
+import WorkGpsPlayer from './WorkGpsPlayer.vue'
+import {workspace,settingsOf} from '../workWorkspace.js'
+import {historical,comparison,canConfirm} from '../workSchedule.js'
 import {computed,ref,watch,onMounted,nextTick,onBeforeUnmount} from 'vue'
 import {readPlan,listWork,saveWork,readWork,newId} from '../parkingLibrary.js'
 import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
@@ -237,10 +246,12 @@ import {calendarNote} from '../routePatterns.js'
 import ParkingMap from './ParkingMap.vue'
 
 const librarySource=ref(null)
-const props=defineProps({openLibrary:Boolean,sourceId:String,api:Function})
+const props=defineProps({sourceId:String,api:Function})
 const emit=defineEmits(['back'])
 const tabs=['点位作业统计','每日作业还原','到访频次','经验顺序','实际停车位置','路线优化对比','未来规划']
 const tab=ref(tabs[0]),work=ref(null),page=ref(),busy=ref(false),error=ref(''),message=ref('')
+const sections=[{name:'点位整理',items:[0,4]},{name:'作业规律',items:[2]},{name:'历史还原',items:[1,3]},{name:'路线优化',items:[5,6]}]
+const section=computed(()=>sections.find(g=>g.items.includes(tabs.indexOf(tab.value))))
 const version=ref(''),versions=ref([]),dirty=ref(false),keyword=ref(''),missingOnly=ref(false)
 const dayIndex=ref(0),car=ref(''),selected=ref(''),map=ref()
 const clone=data=>JSON.parse(JSON.stringify(data))
@@ -288,7 +299,20 @@ const hasStation=computed(()=>sequence.value.some(v=>v.type==='station'||v.type=
 const markers=computed(()=>sequence.value.map(v=>({id:String(v.order),title:v.name,
   longitude:v.events[0].longitude,latitude:v.events[0].latitude})))
 const links=computed(()=>markers.value.slice(1).map((g,i)=>({p:markers.value[i],g})))
+const player=ref(),playingOrder=ref(0)
+watch(playingOrder,async order=>{
+ if(!order)return
+ await nextTick()
+ const list=page.value?.querySelector('.visits'),row=list?.querySelector('.visit.playing')
+ if(row){
+  const top=row.getBoundingClientRect().top-list.getBoundingClientRect().top
+  if(top<0||top+row.offsetHeight>list.clientHeight)list.scrollTop+=top-list.clientHeight/3
+ }
+})
+function moveVehicle(p,follow){map.value?.moveVehicle(p,follow)}
 function select(id,focus=false){
+  const v=sequence.value.find(v=>String(v.order)===id)
+  if(v)player.value?.seek(v.start)
   selected.value=id
   if(focus)map.value?.focusHotspot(id)
   else nextTick(()=>page.value.querySelector('.visit.selected')?.scrollIntoView({block:'nearest'}))
@@ -327,18 +351,19 @@ async function toggleGps(){
     const data=await props.api('/api/flow-analysis/vehicle-gps-track?'+query)
     if(run!==gpsRun)return
     track.value=data.points || []
-    gpsNotice.value=track.value.length?'蓝线覆盖所选自然日全天，夜班跨日部分不在这条轨迹中。':'当天没有 GPS 轨迹。'
+    gpsNotice.value=track.value.length?'点击访问编号可跳转到访时间。蓝线覆盖所选自然日，夜班跨日部分不在此轨迹中。':'当天没有 GPS 轨迹。'
   }catch(e){if(run===gpsRun)gpsNotice.value=e.message}
   finally{if(run===gpsRun)gpsBusy.value=false}
 }
 const positionSearch=ref(''),focused=ref(null),positionDraft=ref(null),positionDialog=ref()
 const allPositions=computed(()=>stats.value.rows.flatMap(r=>r.locations.map(l=>({...l,key:r.key,parentName:r.name}))))
-const frequencySearch=ref(''),unconfirmed=ref(false)
-const planning=computed(()=>!!work.value.libraryId&&!matrixDetail.value)
+const frequencySearch=ref(''),unconfirmed=ref(false),conflictsOnly=ref(false)
+const conflict=r=>['频次冲突','节奏待核','待定日期','登记有变化'].includes(comparison(r))
+const planning=computed(()=>!matrixDetail.value)
 const collections=computed(()=>stats.value.rows.filter(r=>r.type==='collect'))
 const matrixRows=computed(()=>matrixDetail.value?allPositions.value:collections.value.filter(r=>
- !planning.value||(r.name.includes(frequencySearch.value)&&(!unconfirmed.value||!r.schedule))))
-const suggested=computed(()=>collections.value.filter(r=>!r.schedule&&!r.manual&&!r.useConfig&&validSchedule(historical(r))))
+ !planning.value||(r.name.includes(frequencySearch.value)&&(!unconfirmed.value||!r.schedule)&&(!conflictsOnly.value||conflict(r)))))
+const suggested=computed(()=>collections.value.filter(canConfirm))
 function confirmHistory(){
  const points=new Map(work.value.points.map(p=>[p.key,p]))
  for(const r of suggested.value)points.get(r.key).schedule=historical(r)
@@ -361,6 +386,8 @@ function showStep(v){
  })
 }
 function editPosition(l){
+ const row=rowMap.value.get(l.key)
+ if(row?.locations.length===1)return edit(row)
  positionDraft.value=clone(l)
  positionDialog.value.showModal()
  positionDialog.value.scrollTop=0
@@ -397,6 +424,8 @@ const preview=computed(()=>{
 function apply(){
   const r=draft.value
   const p=work.value.points.find(p=>p.key===r.key)
+  if(!r.name.trim())return
+  p.name=r.name.trim()
   p.type=r.type
   if(p.type==='collect'){
     p.rules=clone(r.rules)
@@ -412,7 +441,7 @@ function setGap(e){
   e.target.value=work.value.mergeMinutes
   selected.value=''
 }
-const knownLibrary=ref(false)
+
 let autoTimer,autoId='auto-'+newId()
 watch(work,()=>{
   dirty.value=true
@@ -420,10 +449,6 @@ watch(work,()=>{
   autoTimer=setTimeout(()=>{if(dirty.value&&!busy.value)save(true)},1800)
 },{deep:true,flush:'sync'})
 onBeforeUnmount(()=>clearTimeout(autoTimer))
-async function enterLibrary(){
- if(!version.value||dirty.value){if(!await save())return}
- librarySource.value={work:clone(work.value)}
-}
 function leave(){return !dirty.value || window.confirm('当前作业方案有未保存修改，确定离开？')}
 function back(){if(leave())emit('back')}
 async function refresh(){
@@ -437,9 +462,15 @@ async function open(id){
     if(id){
       const saved=await readWork(id)
       data=saved.work
-      if(data.points.some(p=>!p.rules)){
+      if(data.points.some(p=>!p.rules||p.libraryPointId&&!p.savedFields)){
         const plan=await readPlan(props.sourceId)
-        restoreRules(data,plan)
+        if(data.points.some(p=>!p.rules))restoreRules(data,plan)
+        if(data.libraryId){
+          const old=new Map(prepareWork(plan).points.map(p=>[p.libraryPointId,p]))
+          for(const p of data.points)if(p.libraryPointId&&!p.savedFields&&old.has(p.libraryPointId)){
+            p.savedFields=settingsOf(old.get(p.libraryPointId))
+          }
+        }
       }
     }else{
       const plan=await readPlan(props.sourceId)
@@ -450,16 +481,14 @@ async function open(id){
       let config=[]
       try{
         const q=new URLSearchParams({unitId,routeId,startDate:params.startDate,endDate:params.endDate})
-        if(!source.task.result.library)config=await props.api('/api/flow-analysis/configured-points?'+q)
+        config=await props.api('/api/flow-analysis/configured-points?'+q)
       }catch(e){error.value='岗位配置频次加载失败，仍可采用历史或手填频次。'+e.message}
       data=prepareWork(plan,config)
     }
+    await workspace(data,props.api)
+    matrixDetail.value=false;frequencySearch.value='';unconfirmed.value=false;conflictsOnly.value=false
     focused.value=null;positionSearch.value='';detail.value=false
     autoId='auto-'+newId()
-    knownLibrary.value=!!data.libraryId
-    props.api('/api/work-libraries').then(rows=>{
-      if(work.value?.sourceId===data.sourceId)knownLibrary.value=!!data.libraryId||rows.some(l=>String(l.route_id)===String(data.targetId||data.params.routeId)&&String(l.unit_id)===String(data.targetUnitId||data.params.unitId))
-    }).catch(()=>{})
     work.value=data;dayIndex.value=0;car.value=data.params.carCodes[0];tab.value=tabs[0]
     keyword.value='';missingOnly.value=false;dirty.value=false;version.value=id
     message.value=id?'已打开作业版本':'已从归属结果生成，修改后自动保存'
@@ -494,7 +523,7 @@ onMounted(async()=>{
   page.value.scrollIntoView({block:'start'})
   try{await refresh()}catch(e){error.value=e.message;return}
   await open(versions.value[0]?.id || '')
-  if(props.openLibrary&&work.value)await enterLibrary()
+
 })
 </script>
 <style scoped>
@@ -531,4 +560,5 @@ onMounted(async()=>{
 .work dialog{border:1px solid #dbe4ef;border-radius:12px;color:inherit;padding:20px;width:min(620px,92vw);max-height:86vh;overflow:auto}
 dialog form{grid-template-columns:minmax(0,1fr)}dialog .scroll{max-height:30vh}dialog::backdrop{background:#152e5060}form{display:grid;gap:12px}
 @media(max-width:1000px){.metrics{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:1fr}}
+.work .visit.playing{box-shadow:inset 4px 0 #09785f;background:#dcf6ee}
 </style>

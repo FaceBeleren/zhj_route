@@ -55,7 +55,10 @@ public class WorkLibraryService {
         check(!unit.isEmpty() && !route.isEmpty(),"缺少目标项目公司或岗位");
         if(!snapshot.path("separate").asBoolean()){
             List<String> existingIds=db.queryForList("SELECT id FROM zhj_work_library WHERE unit_id=? AND route_id=? ORDER BY created_at ASC,id LIMIT 1 FOR UPDATE",String.class,unit,route);
-            if(!existingIds.isEmpty())return get(existingIds.get(0)).put("reused",true);
+            if(!existingIds.isEmpty()){
+                check(!snapshot.path("newOnly").asBoolean(),"该岗位已有点位库，请重新匹配或明确另存为独立库");
+                return get(existingIds.get(0)).put("reused",true);
+            }
         }
         String start=params.path("startDate").asText(),end=params.path("endDate").asText();
         try { check(!LocalDate.parse(start).isAfter(LocalDate.parse(end)),"日期范围无效"); }
@@ -78,6 +81,22 @@ public class WorkLibraryService {
             batch.add(new Object[]{UUID.randomUUID().toString(),id,batch.size()+1,p.toString(),settings.toString()});
         }
         db.batchUpdate("INSERT INTO zhj_work_point(id,library_id,seq_no,source_json,settings_json) VALUES(?,?,?,?,?)",batch);
+        return get(id);
+    }
+
+    // 预览与建库调用同一个位置生成器。不创建库、快照或持久化点位。
+    public JsonNode preview(JsonNode work){
+        check(work.path("points").isArray() && work.path("records").isArray(),"缺少作业数据");
+        return json.valueToTree(generate(work));
+    }
+
+    @Transactional
+    public JsonNode review(String id,JsonNode body){
+        JsonNode work=body.path("work");
+        check(id.equals(work.path("libraryId").asText()),"分析与目标点位库不一致");
+        db.queryForObject("SELECT id FROM zhj_work_library WHERE id=? FOR UPDATE",String.class,id);
+        if(body.path("updates").size()>0)batch(id,body.get("updates"));
+        if(body.path("indices").size()>0)return append(id,body);
         return get(id);
     }
 
@@ -189,6 +208,17 @@ public class WorkLibraryService {
                     }
                 }
                 if(parent!=null && parent.path("schedule").isObject())settings.set("schedule",parent.get("schedule"));
+                if(parent!=null && parent.path("analysisPosition").asBoolean()){
+                    // 已拆成独立位置，保留人工设置与原岗位点标识，再次保存不重算中心。
+                    source.put("analysisKey",key);
+                    source.put("parent",parent.path("analysisParent").asText(key));
+                    if(validCoordinate(parent)){
+                        settings.put("longitude",parent.path("longitude").asDouble());
+                        settings.put("latitude",parent.path("latitude").asDouble());
+                    }
+                    if(parent.path("minutes").isNumber())settings.set("minutes",parent.get("minutes"));
+                    if(type.equals("collect"))settings.set("bins",parent.path("bins"));
+                }
                 result.add(source);
             }
         });

@@ -290,6 +290,11 @@ onMounted(()=>run(async()=>{
  try{local.value=(await listWork()).sort((a,b)=>b.time-a.time)}
  catch(e){error.value='历史版本读取失败，仍可打开数据库点位库或导入 JSON。'+e.message}
  version.value=local.value[0]?.id||''
+ if(props.initial?.id){
+  catalog.value=await props.api(root)
+  show(await props.api(root+'/'+props.initial.id))
+  return
+ }
  if(props.initial){
   catalog.value=await props.api(root)
   return fromLocal(props.initial)

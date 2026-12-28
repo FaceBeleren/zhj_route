@@ -45,8 +45,8 @@
     <input v-model.trim="name" placeholder="方案名称（可选）" />
     <button :disabled="locked || saving || loading" @click="save(false)">保存分析草稿</button>
     <button  :disabled="!target || locked || saving || loading" @click="save(true)">保存归属结果</button>
-    <button class="primary" :disabled="!target || locked || saving || loading" @click="save(true,true)">{{hasLibrary?'保存并进入作业点位库':'保存并生成作业点位库'}} →</button>
-    <button v-if="report" @click="emit('work',report.id)">进入作业分析 →</button>
+    <button class="primary" :disabled="!target || locked || saving || loading" @click="report&&!dirty?emit('work',report.id):save(true,true)">{{result.library?'进入作业分析':'临时分析与试排'}} →</button>
+
     <button v-if="report" @click="showReport=!showReport">{{showReport?'收起':'查看'}}已存结论</button>
    </div>
    <p v-if="target && !target.rows.length" class="warn">没有加载到规划点，可改选岗位或新建分析点。</p>
@@ -55,7 +55,7 @@
    <p v-if="model?.review.length" class="warn">有 {{model.review.length}} 项调整无法匹配当前事件或点位，已暂停应用，请复核。<button @click="discard">清理失效调整</button></p>
   </template>
   <p v-else>可从历史版本打开已有分析。新分析完成后可另选跨公司岗位，独立于来源流水。</p>
-  <p v-if="result">调整后自动保存草稿。归属结果记录每次停车对应的位置，待确认、未归属和非收运记录单列，不回写岗位。</p>
+  <p v-if="result">自动保存分析进度。试排不建库，只有确认建库或更新时才写入作业点位库。</p>
   <p v-if="message || (active && model)" style="min-height:20px" class="warn" role="status">{{message}}</p>
   <details v-if="target && (target.edits.points.length || model.review.length)">
    <summary>新增分析点与待复核调整</summary>
@@ -209,7 +209,7 @@ import {listPlans,storePlan,readPlan,newId,migrateLocal} from '../parkingLibrary
 
 const props=defineProps({api:Function,companies:Array,result:Object,sourcePoints:Array,sourceName:String,
   active:Boolean,locked:Boolean,snapshot:Function})
-const emit=defineEmits(['view','restore','day','work','library'])
+const emit=defineEmits(['view','restore','day','work'])
 const clone=v=>JSON.parse(JSON.stringify(v))
 const clock=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const mode=ref('source'),keyword=ref(''),company=ref(''),jobs=ref([]),job=ref('')
@@ -509,11 +509,10 @@ function apply(){
 }
 
 const plans=ref([]),planId=ref(''),saving=ref(false),report=ref(null),showReport=ref(false)
-const allHistory=ref(false),catalog=ref([])
+const allHistory=ref(false)
 const shownPlans=computed(()=>plans.value.filter(m=>!source.value||allHistory.value||
  (String(m.routeId)===String(source.value.routeId)&&String(m.unitId)===String(source.value.unitId)&&m.cars===source.value.carCodes.slice().sort().join('、'))||
  (m.routeId==null&&source.value.carCodes.some(car=>m.name.includes(car)))))
-const hasLibrary=computed(()=>props.result?.library||catalog.value.some(l=>String(l.route_id)===String(targetId.value)&&String(l.unit_id)===String(target.value?.unitId)))
 async function migrate(){
   if(!confirm('将本机停车分析和作业方案上传到共享数据库，保留本机原件。继续？'))return
   saving.value=true
@@ -522,7 +521,6 @@ async function migrate(){
   finally{saving.value=false}
 }
 async function refresh(){
-  props.api('/api/work-libraries').then(rows=>catalog.value=rows).catch(()=>{})
   try {plans.value=(await listPlans()).sort((a,b)=>b.time-a.time)}
   catch(e){message.value='无法读取分析记录：'+e.message}
 }
@@ -558,7 +556,7 @@ async function save(final,go=false,auto=false){
     }
     dirty.value=false;report.value=summary;showReport.value=final;planId.value=id
     message.value=status
-    if(go)emit('library',id)
+    if(go)emit('work',id)
     await refresh()
   } catch(e){message.value='保存失败，请保留当前页面：'+e.message}
   finally{if(!auto)saving.value=false}

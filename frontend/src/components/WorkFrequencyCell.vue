@@ -1,10 +1,8 @@
 <template>
- <button class="frequency" @click="edit(r)" :disabled="busy" title="调整规划频次">
+ <button class="frequency" @click="edit(r)" title="调整规划频次">
   {{scheduleLabel(suggestion(r))}} <small>{{r.schedule?'已确认':validSchedule(suggestion(r))?'建议':'调整'}}</small>
  </button>
- <button v-if="!r.schedule&&validSchedule(suggestion(r))" :disabled="busy" @click="apply(r,suggestion(r))">确认</button>
- <button v-if="r.libraryPointId&&changed(r)" :disabled="busy" @click="sync(r)">同步到点位库</button>
- <span role="status">{{message}}</span>
+ <button v-if="!r.schedule&&validSchedule(suggestion(r))" @click="apply(r,suggestion(r))">确认</button>
  <dialog ref="dialog" aria-label="调整规划频次">
   <strong>{{r.name}} · 规划频次</strong>
   <p>登记 {{r.configured?r.configured.period+'天'+r.configured.count+'次':'未设置'}}　历史 {{r.calendar?.label||'规律不明'}}</p>
@@ -18,40 +16,23 @@
        <button :disabled="!validSchedule(draft)">确认频次</button><button type="button" @click="dialog.close()">取消</button>
        <button type="button" v-if="r.schedule" @click="apply(r,null)">恢复建议</button>
       </form>
-  <p>保存作业方案可保留调整。同步到点位库后，下次匹配也会沿用。</p>
+  <p>保存作业方案可保留调整。仅改当前方案。若需长期沿用，请在页面顶部统一更新点位库。</p>
  </dialog>
 </template>
 <script setup>
 import {ref} from 'vue'
 import {shiftDate,weekNames,validSchedule,historical,registered,suggestion,scheduleLabel} from '../workSchedule.js'
-const props=defineProps({r:Object,work:Object,api:Function})
-const dialog=ref(),draft=ref(null),busy=ref(false),message=ref('')
+const props=defineProps({r:Object,work:Object})
+const dialog=ref(),draft=ref(null)
 const point=r=>props.work.points.find(p=>p.key===r.key)
 const copy=s=>JSON.parse(JSON.stringify(s))
 function edit(r){
  dialog.value.showModal()
- draft.value=copy(suggestion(r)||{mode:'interval',period:1,weekdays:[],count:1,anchor:shiftDate(props.work.params.endDate,1)})
+ draft.value=copy(suggestion(r)||registered(r,r.configured)||{mode:'interval',period:1,weekdays:[],count:1,anchor:shiftDate(props.work.params.endDate,1)})
 }
 function apply(r,s){
  point(r).schedule=copy(s)
  dialog.value.close()
-}
-const changed=r=>JSON.stringify(r.schedule||null)!==JSON.stringify(r.savedSchedule||null)
-async function sync(r){
- busy.value=true
- message.value=''
- const p=point(r),schedule=copy(p.schedule||null)
- try{
-  const url='/api/work-libraries/'+props.work.libraryId
-  const original=(await props.api(url)).points.find(x=>x.id===p.libraryPointId)
-  if(!original||original.revision!==p.libraryRevision)throw Error('点位库已有更新，请重新匹配后再同步。')
-  const saved=await props.api(url+'/points/'+original.id,{method:'PUT',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({revision:original.revision,settings:{...original.settings,schedule}})})
-  p.libraryRevision=saved.points.find(x=>x.id===original.id).revision
-  p.savedSchedule=schedule
-  message.value=r.name+' 的规划频次已同步'
- }catch(e){message.value=e.message}
- finally{busy.value=false}
 }
 </script>
 <style scoped>

@@ -1,5 +1,5 @@
 <template>
- <WorkAnalysis v-if="workId" :source-id="workId" :open-library="toLibrary" :api="api" @back="workId=''" />
+ <WorkAnalysis v-if="workId" :source-id="workId" :api="api" @back="workId=''" />
  <div v-show="!workId" class="parking-analysis">
   <section class="panel parking-filter">
    <div class="parking-heading"><div><h2>停车点位分析</h2><p>从岗位执行车辆的多天停车记录中，发现反复停靠的位置</p></div><div class="parking-buttons"><button :disabled="busy || loading || (!routeId && !companyOnly) || !selectedCars.length || !dateValid || (matchMode && !libraryId)" @click="start">{{busy?'正在分析…':'开始停车分析'}}</button><button v-if="busy" class="danger" @click="cancel">停止</button><button class="secondary" :disabled="!result" @click="download">导出分析数据</button></div></div>
@@ -79,7 +79,7 @@
   <p v-if="suspended && !busy && !result" class="parking-error">上次分析有未保存的调整。<button @click="restore(suspended)">回到上次分析</button></p>
   <ParkingOwnership ref="ownership" :api="api" :companies="companies" :result="result" :source-points="planPoints"
    :source-name="sourceName" :locked="busy || loading || recalculating" :active="viewMode==='ownership'" :snapshot="snapshot"
-   @work="toLibrary=false;workId=$event" @library="toLibrary=true;workId=$event" @view="switchView" @restore="restore" @day="openDate" />
+   @work="workId=$event" @view="switchView" @restore="restore" @day="openDate" />
   <template v-if="result">
    <template v-if="viewMode!=='ownership'">
    <div class="parking-results">
@@ -158,7 +158,7 @@ async function loadLibraries(automatic=false){
    else if(same.length>1){matchMode.value=true;libraryError.value='该岗位有多个库，请选择本次使用的库。'}
    return
   }
-  libraryError.value=list.length?'':'暂无作业点位库，请先从已保存的作业方案生成。'
+  libraryError.value=list.length?'':'暂无作业点位库，可先做停车分析并临时试排。'
   if(!list.some(l=>l.id===libraryId.value))libraryId.value=same.length===1?same[0].id:''
  }catch(e){if(req===libraryRequest)libraryError.value=e.message}
 }
@@ -170,7 +170,7 @@ import ParameterHelp from './ParameterHelp.vue'
 import ParkingTimeline from './ParkingTimeline.vue'
 import { parkingViewEvents, parkingDateRows, parkingViewDay } from '../parkingViews.js'
 import { clockMinutes } from '../parkingTimeline.js'
-const workId=ref(''),toLibrary=ref(false)
+const workId=ref('')
 const viewMode=ref('hotspot'),selectedDate=ref(''),showExcluded=ref(false)
 const exclusionRules=ref([]), recalculating=ref(false), exclusionError=ref(''), hotspotExclusionDay=ref('')
 const excludedDates=computed(()=>new Set(exclusionRules.value.map(rule=>rule.date).filter(Boolean)))

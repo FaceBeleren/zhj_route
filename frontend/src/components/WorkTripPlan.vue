@@ -2,7 +2,7 @@
  <section class="trip-plan">
   <header>
    <div><h3>未来 30 天统一规划 · {{work.params.carCodes.join('、')}}</h3>
-    <p>按「到访频次」中的规划频次排任务，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
+    <p>按「作业规律」中的规划频次排任务，每趟共用一条顺序。每日点先排，其他点只在执行日计入路程。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
    <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking||testing">{{options.road?'按百度道路优化':'直线试排'}}</button>

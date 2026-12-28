@@ -16,6 +16,10 @@
           <text :x="x(g.longitude)+12" :y="y(g.latitude)-8" font-size="13">{{sequence?g.id:g.label||g.id+' · '+g.dayCount+'天'}}</text>
         </g>
         <g v-if="activeEvent" aria-label="选中的单次停车位置"><circle :cx="x(activeEvent.longitude)" :cy="y(activeEvent.latitude)" r="14" fill="none" stroke="#7c3aed" stroke-width="3" /><circle :cx="x(activeEvent.longitude)" :cy="y(activeEvent.latitude)" r="5" fill="#7c3aed" stroke="white" stroke-width="2" /><text :x="x(activeEvent.longitude)+18" :y="y(activeEvent.latitude)+22" font-size="13" fill="#6d28d9">{{activeLabel}}</text></g>
+        <g v-if="vehicle" :transform="'translate('+x(vehicle.longitude)+' '+y(vehicle.latitude)+')'" pointer-events="none">
+          <rect x="-16" y="-10" width="23" height="16" rx="3" fill="#1d4ed8" stroke="white" stroke-width="2"/>
+          <path d="M7 -6H13L19 0V6H7Z" fill="#2563eb" stroke="white"/><circle cx="-8" cy="7" r="4"/><circle cx="12" cy="7" r="4"/>
+        </g>
       </svg><p v-else>开始分析后，停车热点将在这里显示</p>
     </div>
     <div v-if="rect" class="selection-box" :style="{left:rect.x+'px',top:rect.y+'px',width:rect.w+'px',height:rect.h+'px'}"></div>
@@ -28,6 +32,7 @@
   </section>
 </template>
 <script setup>
+import {vehiclePlaybackIcon} from '../workGpsPlayback.js'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 const props=defineProps({ hint:String,editable:Boolean,extent:Array,boxing:Boolean,checked:{type:Array,default:()=>[]},sequence:Boolean,track:{type:Array,default:()=>[]},ownership:Boolean,parentKey:String,links:{type:Array,default:()=>[]},activeEvent:{type:Object,default:null}, excluded:{type:Array,default:()=>[]}, groups:{type:Array,default:()=>[]}, selected:String, raw:{type:Array,default:()=>[]}, plan:{type:Array,default:()=>[]}, radius:{type:Number,default:50} })
 const emit=defineEmits(['move','select','clear-selection','parent','box'])
@@ -78,7 +83,22 @@ function y(v){ return 480-(v-bounds.value.c)/Math.max(.001,bounds.value.d-bounds
 const eventClock=value=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(value))
 const activeLabel=computed(()=>{const e=props.activeEvent;return e ? e.day+' · '+e.carCode+' · '+eventClock(e.originalStartTime || e.startTime)+'—'+eventClock(e.originalEndTime || e.endTime) : ''})
 function focusEvent(){const e=props.activeEvent;if(map&&e)map.centerAndZoom(new window.BMap.Point(e.longitude,e.latitude),18)}
-defineExpose({focusEvent,focusHotspot,focusParent})
+const vehicle=ref(null)
+let carMarker=null,lastPan=0
+function moveVehicle(p,follow=false){
+ vehicle.value=p
+ if(!map||!ready.value)return
+ if(!p){if(carMarker)map.removeOverlay(carMarker);carMarker=null;return}
+ const B=window.BMap,point=new B.Point(p.longitude,p.latitude)
+ if(!carMarker){
+  carMarker=new B.Marker(point,{icon:vehiclePlaybackIcon(B),enableClicking:false})
+  map.addOverlay(carMarker);carMarker.setZIndex(5000)
+ }else carMarker.setPosition(point)
+ if(follow&&performance.now()-lastPan>400&&!map.getBounds()?.containsPoint(point)){
+  lastPan=performance.now();map.panTo(point)
+ }
+}
+defineExpose({focusEvent,focusHotspot,focusParent,moveVehicle,fit})
 function focusParent(key){
  const p=props.plan.find(p=>p.key===key)
  if(map && p) map.centerAndZoom(new window.BMap.Point(p.longitude,p.latitude),17)
@@ -95,7 +115,7 @@ async function draw(){
  try{
   ready.value=true; await nextTick(); const B=await loadBaiduMap(); if(disposed||run!==generation)return
   if(!map){map=new B.Map(el.value);map.centerAndZoom(new B.Point(118.04,36.85),13);map.enableScrollWheelZoom();map.addControl(new B.NavigationControl());map.addControl(new B.ScaleControl())}
-  map.clearOverlays()
+  map.clearOverlays();carMarker=null
   const point=p=>new B.Point(p.longitude,p.latitude)
   if(props.track.length>1)map.addOverlay(new B.Polyline(props.track.map(point),{strokeColor:'#2563eb',strokeWeight:3,strokeOpacity:.7}))
   for(const {p,g} of props.links) map.addOverlay(new B.Polyline([point(p),point(g)],{strokeColor:'#059669',strokeStyle:'dashed',strokeWeight:3}))
@@ -144,6 +164,7 @@ async function draw(){
    label.setStyle({color:'#6d28d9',backgroundColor:'white',border:'2px solid #7c3aed',borderRadius:'5px',padding:'5px 8px',fontSize:'12px'});label.setZIndex(3001);map.addOverlay(label)
    if(!map.getBounds().containsPoint(pos))map.panTo(pos)
   }
+  if(vehicle.value)moveVehicle(vehicle.value)
   status.value=props.sequence?'点击编号查看访问明细':props.ownership?'点击绿色方块查看下属位置，点击圆点调整归属':props.activeEvent?'紫色标记为选中停车；橙色为聚合中心':'点击热点查看停车明细';
  }catch(e){ if(!disposed){ready.value=false;status.value='底图加载失败，显示坐标预览'} }
 }
