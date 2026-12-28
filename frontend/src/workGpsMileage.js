@@ -76,3 +76,14 @@ export function gpsCaption(summary){
  return [summary.gpsGaps?'含 '+summary.gpsGaps+' 处道路补算 '+(summary.gpsAdded/1000).toFixed(3)+' km':'',
   summary.gpsFiltered?'过滤跳点 '+summary.gpsFiltered+' 个':''].filter(Boolean).join(' · ')
 }
+
+// 未计算、已排除或没有道路结果的日期不属于可比日期。断档补算成功仍是有效估算。
+export function missingGps(rows){
+ const missing=new Map()
+ for(const row of rows){
+  const r=row.result??row
+  if(!Number.isFinite(r.before??r.actual)||!Number.isFinite(r.after??r.optimized)||Number.isFinite(r.gps))continue
+  missing.set(row.day,r.note||'缺少有效的全程 GPS 里程')
+ }
+ return missing
+}

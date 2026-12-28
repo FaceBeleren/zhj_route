@@ -32,18 +32,20 @@
   <p v-if="error" role="alert">{{error}}</p>
   <div class="dates">
    <button :class="{active:!current}" @click="date=''">全周期</button>
-   <button v-for="d in days" :key="d.day" :title="d.error||d.result?.error||d.day"
-    :class="{active:d===current,done:d.result?.order}" @click="date=d.day">{{d.day.slice(5)}}</button>
+   <button v-for="d in days" :key="d.day" :title="missing.has(d.day)?d.day+' · GPS 未计入 · '+missing.get(d.day):d.error||d.result?.error||d.day"
+    :class="{active:d===current,done:d.result?.order,'gps-missing':missing.has(d.day)}" @click="date=d.day">{{d.day.slice(5)}}{{missing.has(d.day)?' ⚠':''}}</button>
   </div>
+  <WorkGpsWarning v-if="!current" :missing="missing" @select="date=$event"/>
   <div class="cards">
-   <article>优化前 · 司机顺序<b>{{km(summary.before)}}</b></article>
-   <article>优化后 · 当天调序<b>{{km(summary.after)}}</b></article>
+   <article>司机顺序 · 百度 {{summary.count}} 天<b>{{km(summary.before)}}</b></article>
+   <article>优化后 · 百度 {{summary.count}} 天<b>{{km(summary.after)}}</b></article>
    <article class="gain">节省里程<b>{{km(summary.saving)}} <small v-if="summary.before">{{(100*summary.saving/summary.before).toFixed(1)}}%</small></b></article>
-   <article>{{summary.gpsGaps?'GPS 估算':'GPS 实走'}} · {{summary.gpsDays}} 天<b>{{km(summary.gps)}}</b>
+   <article>{{summary.gpsGaps?'GPS 估算':'GPS 实走'}} · {{summary.gpsDays}} / {{summary.count}} 天<b>{{km(summary.gps)}}</b>
     <small v-if="gpsCaption(summary)">{{gpsCaption(summary)}}</small>
-    <small v-else-if="result?.note">{{result.note}}{{result.note.includes('或存在跳点')?'，请重新优化当天':''}}</small></article>
+    <small v-else-if="current&&missing.has(current.day)">{{missing.get(current.day)}}{{missing.get(current.day).includes('或存在跳点')?'，请重新优化当天':''}}</small></article>
   </div>
   <div class="bar">
+   <span v-if="!current&&missing.size&&paired.count">同日对比（{{paired.count}} 天）　GPS {{km(paired.gps)}}　司机顺序 · 百度 {{km(paired.before)}}　优化后 · 百度 {{km(paired.after)}}　调序节省 {{km(paired.saving)}}</span>
    <span v-if="current">{{current.day}}　{{current.stops.length}} 次访问　{{current.error||result?.error}}</span>
    <span v-else>已计算 {{summary.count}} / {{valid.length}} 个可用作业日 · {{summary.improved}} 天缩短</span>
    <span v-if="!summary.count&&!busy&&!current?.error" class="muted">点击上方优化按钮计算里程。{{current?'当天':'全周期'}}最多 {{pairCount}} 个有向点对，只补算并缓存缺失道路。</span>
@@ -101,7 +103,8 @@
 </template>
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
-import {gpsRule,gpsCaption} from '../workGpsMileage.js'
+import WorkGpsWarning from './WorkGpsWarning.vue'
+import {gpsRule,gpsCaption,missingGps} from '../workGpsMileage.js'
 import {circuitDays,circuitOptions,circuitRule} from '../workCircuit.js'
 import {dayInput,compareDays,dailySummary,dailyPairs} from '../workDailyOptimize.js'
 import {dayRoads} from '../workRoadCosts.js'
@@ -122,6 +125,8 @@ const days=computed(()=>inputs.value.map(d=>{
  const saved=props.work.dayComparison?.[d.key]
  return {...d,result:saved?.signature===d.signature?saved.result:null}
 }))
+const missing=computed(()=>missingGps(days.value))
+const paired=computed(()=>dailySummary(days.value.filter(d=>Number.isFinite(d.result?.gps))))
 const valid=computed(()=>days.value.filter(d=>!d.error))
 date.value=valid.value[0]?.day||''
 const current=computed(()=>days.value.find(d=>d.day===date.value))
@@ -238,4 +243,6 @@ th{position:sticky;top:0;background:#f2f6fa}
 .red,[role=alert]{color:#b63832}
 .blue{color:#185fc7}
 @media(max-width:960px){.layout{grid-template-columns:1fr}}
+button.gps-missing{background:#ffedac;color:#663900;border-color:#e6b539;box-shadow:none}
+button.gps-missing.active{box-shadow:inset 0 0 0 2px #185ebc}
 </style>

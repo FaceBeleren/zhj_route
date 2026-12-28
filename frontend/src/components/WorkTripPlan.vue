@@ -90,7 +90,7 @@
    </div>
    <template v-if="report">
     <div class="metrics">
-     <div>{{totals.gpsGaps?'GPS 估算':'GPS 实走'}} · {{totals.gpsDays}} 天<b>{{distance(totals.gps)}}</b>
+     <div>{{totals.gpsGaps?'GPS 估算':'GPS 实走'}} · {{totals.gpsDays}} / {{record?1:report.length}} 天<b>{{distance(totals.gps)}}</b>
       <small v-if="gpsCaption(totals)">{{gpsCaption(totals)}}</small>
       <small v-else-if="record&&totals.notes[0]?.note">{{totals.notes[0].note}}{{totals.notes[0].note.includes('或存在跳点')?'，请重新回测':''}}</small></div>
      <div>司机顺序 · 百度 {{totals.roadDays}} 天<b>{{distance(totals.actual)}}</b></div>
@@ -107,10 +107,11 @@
    </template>
    <div class="days">
     <button v-if="report" :class="{active:!record}" @click="historyDate='all'">全周期</button>
-    <button v-for="d in history" :key="d.day" :class="{active:d===record}" :disabled="!!d.status"
-     :title="d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}</button>
+    <button v-for="d in history" :key="d.day" :class="{active:d===record,'gps-missing':missing.has(d.day)}" :disabled="!!d.status"
+     :title="missing.has(d.day)?d.day+' · GPS 未计入 · '+missing.get(d.day):d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}{{missing.has(d.day)?' ⚠':''}}</button>
    </div>
    <template v-if="report&&!record">
+    <WorkGpsWarning :missing="missing" @select="historyDate=$event"/>
     <p v-if="paired.gpsDays">同日对比（{{paired.gpsDays}} 天）　{{paired.gpsGaps?'GPS 估算':'GPS 实走'}} <b>{{distance(paired.gps)}}</b> {{gpsCaption(paired)}}　司机顺序 {{distance(paired.actual)}}　经验顺序 {{distance(paired.experience)}}　优化顺序 {{distance(paired.optimized)}}</p>
     <p>按百度道路比较，优化后少走 {{paired.shorter}} 天，多走 {{paired.longer}} 天。点击日期查看当天路线。单位为公里。</p>
     <div class="daily-compare">
@@ -195,7 +196,8 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
-import {gpsRule,gpsCaption} from '../workGpsMileage.js'
+import WorkGpsWarning from './WorkGpsWarning.vue'
+import {gpsRule,gpsCaption,missingGps} from '../workGpsMileage.js'
 import {backtest,mileageSummary,pairedMileage} from '../workBacktest.js'
 const renderVersion=ref(0)
 import {weekNames} from '../workSchedule.js'
@@ -230,6 +232,7 @@ const plan=computed(()=>saved.value?.signature===signature.value?saved.value?.re
 const testKey=computed(()=>JSON.stringify(['circuit-v1',historyCar.value,history.value.map(d=>[d.day,d.status,d.items.map(v=>[v.key,v.type,v.start,v.end,v.trip])]),
  props.stats.rows.map(r=>[r.key,r.longitude,r.latitude])]))
 const report=computed(()=>plan.value&&saved.value?.replay?.key===testKey.value?saved.value.replay.days:null)
+const missing=computed(()=>missingGps(report.value||[]))
 const paired=computed(()=>pairedMileage(report.value))
 const kmCell=m=>Number.isFinite(m)?(m/1000).toFixed(3):'—'
 const changeLabel=m=>!Number.isFinite(m)?'—':m===0?'持平':(m>0?'多走 ':'少走 ')+kmCell(Math.abs(m))
@@ -425,4 +428,6 @@ button.active,button.primary{color:white;background:#185ebc}
 .path button.focused{outline:2px solid #2468d4}.path button.bad{border-color:#eb9a52}
 small{display:block;margin-top:4px}
 article header{margin-top:0}.path{margin-bottom:0}
+button.gps-missing{background:#ffedac;color:#663900;border-color:#e6b539;box-shadow:none}
+button.gps-missing.active{box-shadow:inset 0 0 0 2px #185ebc}
 </style>
