@@ -90,15 +90,17 @@
    </div>
    <template v-if="report">
     <div class="metrics">
-     <div>GPS 实走 · {{totals.gpsDays}} 天<b>{{distance(totals.gps)}}</b></div>
+     <div>{{totals.gpsGaps?'GPS 估算':'GPS 实走'}} · {{totals.gpsDays}} 天<b>{{distance(totals.gps)}}</b>
+      <small v-if="gpsCaption(totals)">{{gpsCaption(totals)}}</small>
+      <small v-else-if="record&&totals.notes[0]?.note">{{totals.notes[0].note}}{{totals.notes[0].note.includes('或存在跳点')?'，请重新回测':''}}</small></div>
      <div>司机顺序 · 百度 {{totals.roadDays}} 天<b>{{distance(totals.actual)}}</b></div>
      <div>经验顺序 · 百度<b>{{distance(totals.experience)}}</b></div>
      <div>优化顺序 · 百度<b>{{distance(totals.optimized)}}</b></div>
      <div>较实际顺序{{totals.actual>=totals.optimized?'减少':'增加'}}<b>{{totals.roadDays?distance(Math.abs(totals.actual-totals.optimized)):'—'}}</b></div>
     </div>
     <p>{{record?.day||'全周期'}} · GPS 有效 {{totals.gpsDays}} 天 · 三种道路顺序可比 {{totals.roadDays}} 天 · {{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
-    <details><summary>查看回测口径{{totals.notes.length?'及缺失记录（'+totals.notes.length+' 天）':''}}</summary>
-     <p>从首个已归属停靠离开到末个停靠到达，不补首尾未记录的路程。GPS 按采样点累加，断档超过 5 分钟或跳点超过 150 km/h 的日期不计 GPS。道路按库内坐标计算，任一路段缺失则当天三种道路里程均不计。</p>
+    <details><summary>查看回测口径{{totals.notes.length?'及里程说明（'+totals.notes.length+' 天）':''}}</summary>
+     <p>{{gpsRule}}道路按库内坐标计算，任一路段缺失则当天三种道路里程均不计。</p>
      <p>沿用当天任务和分趟，固定首末访问、辅助停靠和未匹配位置，其余按已有模板调序。仅比较路程，未重验时间窗和载重。保存作业方案可保留回测。</p>
      <div v-for="n in totals.notes" :key="n.day">{{n.day}} {{n.note}} {{n.roadNote}}</div>
     </details>
@@ -109,11 +111,11 @@
      :title="d.status||d.day+' · '+d.items.length+' 次访问'" @click="historyDate=d.day">{{d.day.slice(5)}}</button>
    </div>
    <template v-if="report&&!record">
-    <p v-if="paired.gpsDays">同日对比（{{paired.gpsDays}} 天）　GPS 实走 <b>{{distance(paired.gps)}}</b>　司机顺序 {{distance(paired.actual)}}　经验顺序 {{distance(paired.experience)}}　优化顺序 {{distance(paired.optimized)}}</p>
+    <p v-if="paired.gpsDays">同日对比（{{paired.gpsDays}} 天）　{{paired.gpsGaps?'GPS 估算':'GPS 实走'}} <b>{{distance(paired.gps)}}</b> {{gpsCaption(paired)}}　司机顺序 {{distance(paired.actual)}}　经验顺序 {{distance(paired.experience)}}　优化顺序 {{distance(paired.optimized)}}</p>
     <p>按百度道路比较，优化后少走 {{paired.shorter}} 天，多走 {{paired.longer}} 天。点击日期查看当天路线。单位为公里。</p>
     <div class="daily-compare">
      <table>
-      <thead><tr><th>作业日</th><th>GPS 实走</th><th>司机顺序</th><th>经验顺序</th><th>优化顺序</th><th>优化相对司机顺序</th><th>说明</th></tr></thead>
+      <thead><tr><th>作业日</th><th>GPS 里程</th><th>司机顺序</th><th>经验顺序</th><th>优化顺序</th><th>优化相对司机顺序</th><th>说明</th></tr></thead>
       <tbody><tr v-for="d in report" :key="d.day">
        <td><button @click="historyDate=d.day">{{d.day}}</button></td>
        <td><strong>{{kmCell(d.gps)}}</strong></td><td>{{kmCell(d.actual)}}</td>
@@ -193,6 +195,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
+import {gpsRule,gpsCaption} from '../workGpsMileage.js'
 import {backtest,mileageSummary,pairedMileage} from '../workBacktest.js'
 const renderVersion=ref(0)
 import {weekNames} from '../workSchedule.js'

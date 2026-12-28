@@ -1,3 +1,5 @@
+import {gpsMileage,gpsCaption} from '../src/workGpsMileage.js'
+import {dailySummary} from '../src/workDailyOptimize.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {backtest,replayOrders,trackLength,mileageSummary,pairedMileage} from '../src/workBacktest.js'
@@ -45,4 +47,47 @@ test('同日对比只取 GPS 和道路均有效的日期，调序效果按全部
  const paired=pairedMileage([{actual:100,experience:140,optimized:99,gps:120,unmatched:0},
   {actual:20,optimized:25,gps:null},{gps:200},{note:'记录不足'}])
  assert.deepEqual([paired.gpsDays,paired.gps,paired.actual,paired.optimized,paired.shorter,paired.longer],[1,120,100,99,1,1])
+})
+
+const gapTrack=Array.from({length:61},(_,i)=>sample(i*2)).filter((_,i)=>i<=10||i>=21)
+const runGap=(api,signal=new AbortController().signal)=>gpsMileage(gapTrack,epoch,epoch+3600000,api,signal)
+test('断档只补缺失路段，GPS 和道路分列，两种回测累计一致',async()=>{
+ const calls=[]
+ const data=await runGap(async(url,o)=>{
+  calls.push(url)
+  if(url.includes('cached'))return [null]
+  const edge=JSON.parse(o.body)
+  assert.equal(edge.fromLongitude,sample(20).longitude)
+  assert.equal(edge.toLongitude,sample(42).longitude)
+  return {meters:2345,seconds:320}
+ })
+ assert.equal(calls.length,2)
+ assert.equal(data.gpsGaps,1)
+ assert.equal(data.gpsAdded,2345)
+ assert.equal(data.gps,data.gpsMeasured+2345)
+ assert.ok(data.gpsMeasured>8700&&data.gpsMeasured<8900)
+ const rows=[{day:'A',before:200,after:120,actual:200,...data},{day:'B',before:100,after:80,actual:100,gps:85}]
+ const historic=mileageSummary(rows),daily=dailySummary(rows.map(result=>({result})))
+ assert.equal(daily.gps,historic.gps)
+ assert.equal(daily.gpsAdded,2345)
+ assert.equal(gpsCaption(daily),gpsCaption(historic))
+ assert.equal(gpsCaption(mileageSummary(rows,'B')),'')
+ assert.equal(daily.saving,100)
+})
+test('优先使用库内道路，补算失败不输出残缺里程，取消请求向上传递',async()=>{
+ const hit=await runGap(async url=>url.includes('/cached')?[{meters:2300,seconds:200}]:null)
+ assert.equal(hit.gpsAdded,2300)
+ const fail=await runGap(async()=>{throw Error('no road')})
+ assert.equal(fail.gps,null)
+ assert.match(fail.note,/补算失败/)
+ const controller=new AbortController()
+ await assert.rejects(runGap(async()=>{controller.abort();throw Error()},controller.signal),{name:'AbortError'})
+})
+test('孤立跳点剔除，首尾缺失或大段无定位拒绝补算',()=>{
+ const clean=trackLength([sample(0),sample(2),sample(3)],epoch,epoch+90000)
+ const repaired=trackLength([sample(0),{...sample(1),longitude:119},sample(2),sample(3)],epoch,epoch+90000)
+ assert.equal(repaired.gps,clean.gps)
+ assert.equal(repaired.gpsFiltered,1)
+ assert.equal(trackLength(gapTrack,epoch-310000,epoch+3600000).gps,null)
+ assert.equal(trackLength(gapTrack.filter(p=>+p.equipmentTime<epoch+120000||+p.equipmentTime>=epoch+2400000),epoch,epoch+3600000).gps,null)
 })

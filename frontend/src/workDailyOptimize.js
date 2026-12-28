@@ -1,7 +1,7 @@
 import {validPoint} from './parkingOwnership.js'
 import {windows} from './workRouteOptimize.js'
 import {edgeCosts} from './workRoadCosts.js'
-import {trackLength} from './workBacktest.js'
+import {gpsMileage,gpsSummary} from './workGpsMileage.js'
 import {parkingDay} from './parkingTimeline.js'
 
 export function dayInput(day,rows){
@@ -150,7 +150,7 @@ export async function compareDays(days,params,car,api,signal,progress,save,openC
     const data=await api('/api/flow-analysis/vehicle-gps-track?'+q,{signal})
     points.push(...data.points)
    }
-   Object.assign(result,trackLength(points,start,end))
+   Object.assign(result,await gpsMileage(points,start,end,api,signal,openCache))
   }catch{result.note='GPS 查询失败'}
   signal.throwIfAborted()
   save(d,result)
@@ -162,6 +162,6 @@ export function dailySummary(days){
  const gps=results.filter(r=>Number.isFinite(r.gps))
  const sum=(list,key)=>list.length?list.reduce((s,r)=>s+r[key],0):null
  const before=sum(results,'before'),after=sum(results,'after')
- return {before,after,saving:results.length?before-after:null,gps:sum(gps,'gps'),gpsDays:gps.length,
+ return {...gpsSummary(gps),before,after,saving:results.length?before-after:null,gps:sum(gps,'gps'),gpsDays:gps.length,
   count:results.length,improved:results.filter(r=>r.after<r.before).length}
 }

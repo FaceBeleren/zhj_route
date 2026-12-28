@@ -33,7 +33,9 @@
    <article>优化前 · 司机顺序<b>{{km(summary.before)}}</b></article>
    <article>优化后 · 当天调序<b>{{km(summary.after)}}</b></article>
    <article class="gain">节省里程<b>{{km(summary.saving)}} <small v-if="summary.before">{{(100*summary.saving/summary.before).toFixed(1)}}%</small></b></article>
-   <article>GPS 实走 · {{summary.gpsDays}} 天<b>{{km(summary.gps)}}</b></article>
+   <article>{{summary.gpsGaps?'GPS 估算':'GPS 实走'}} · {{summary.gpsDays}} 天<b>{{km(summary.gps)}}</b>
+    <small v-if="gpsCaption(summary)">{{gpsCaption(summary)}}</small>
+    <small v-else-if="result?.note">{{result.note}}{{result.note.includes('或存在跳点')?'，请重新优化当天':''}}</small></article>
   </div>
   <div class="bar">
    <span v-if="current">{{current.day}}　{{current.stops.length}} 次访问　{{current.error||result?.error}}</span>
@@ -41,7 +43,7 @@
    <span v-if="!summary.count&&!busy&&!current?.error" class="muted">点击上方优化按钮计算里程。{{current?'当天':'全周期'}}最多 {{pairCount}} 个有向点对，只补算并缓存缺失道路。</span>
    <details>
     <summary>计算说明</summary>
-    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，范围为首站离开到末站到达。GPS 按这一时段的采样点计算，单独展示有效天数。</p>
+    <p>优化前后按作业点位库坐标和相同的百度道路距离比较，范围为首站离开到末站到达。GPS 单独展示有效天数。{{gpsRule}}</p>
     <p>从当天顺序尝试移位、交换和区间反转，沿用历史停靠时长。候选需满足固定趟次、趟内首末及时间窗，预计等待和结束时间不能增加。未校验载重、出入口。无改善时保留原顺序。</p>
     <p>全周期只合计已成功计算的日期。结果会自动保存，点击“保存作业方案”可另存一个版本。</p>
    </details>
@@ -49,7 +51,7 @@
   </div>
   <div v-if="!current" class="scroll">
    <table>
-    <thead><tr><th>作业日</th><th>司机顺序</th><th>优化后</th><th>节省</th><th>GPS 实走</th><th>状态</th></tr></thead>
+    <thead><tr><th>作业日</th><th>司机顺序</th><th>优化后</th><th>节省</th><th>GPS 里程</th><th>状态</th></tr></thead>
     <tbody><tr v-for="d in days" :key="d.day">
      <td><button @click="date=d.day">{{d.day}}</button></td><td>{{km(d.result?.before)}}</td><td>{{km(d.result?.after)}}</td>
      <td class="gain">{{km(d.result?.before-d.result?.after)}}</td><td>{{km(d.result?.gps)}}</td>
@@ -93,6 +95,7 @@
 </template>
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,watch} from 'vue'
+import {gpsRule,gpsCaption} from '../workGpsMileage.js'
 import {actualDays} from '../workActualRoute.js'
 import {dayInput,compareDays,dailySummary,dailyPairs} from '../workDailyOptimize.js'
 import {dayRoads} from '../workRoadCosts.js'

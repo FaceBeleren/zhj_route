@@ -1,5 +1,6 @@
-import {meters,validPoint} from './parkingOwnership.js'
-import {flowTimeMillis} from './flowGpsLayers.js'
+import {validPoint} from './parkingOwnership.js'
+import {gpsMileage,gpsSummary} from './workGpsMileage.js'
+export {trackLength} from './workGpsMileage.js'
 import {parkingDay} from './parkingTimeline.js'
 import {edgeCosts} from './workRoadCosts.js'
 
@@ -30,24 +31,6 @@ export function replayOrders(items,slots,plan){
  }
  return {routes:[items,project(plan.original),project(plan.order)],
   unmatched:visits.filter(x=>x.slot<0&&x.v.type==='collect').length}
-}
-
-export function trackLength(points,start,end){
- const samples=points.filter(validPoint).map(p=>({...p,time:flowTimeMillis(p.equipmentTime)}))
-  .filter(p=>p.time!=null&&p.time>=start&&p.time<=end).sort((a,b)=>a.time-b.time)
- const limit=300000
- if(samples.length<2)return {gps:null,note:'GPS 样本不足'}
- let distance=0,prev=samples[0],gap=prev.time-start>limit
- for(const p of samples.slice(1)){
-  const dt=p.time-prev.time
-  if(!dt)continue
-  const m=meters(prev,p)
-  if(dt>limit||m*3600/dt>150)gap=true
-  else distance+=m
-  prev=p
- }
- if(gap||end-prev.time>limit)return {gps:null,note:'GPS 断档超过 5 分钟或存在跳点'}
- return {gps:distance}
 }
 
 export async function backtest(history,params,car,rows,draft,plan,api,signal,progress=()=>{},openCache,onJob){
@@ -98,7 +81,7 @@ export async function backtest(history,params,car,rows,draft,plan,api,signal,pro
    const a=parkingDay(row.start),b=parkingDay(row.end)
    const samples=[...(await load(a)).points]
    if(a!==b)samples.push(...(await load(b)).points)
-   Object.assign(row,trackLength(samples,row.start,row.end))
+   Object.assign(row,await gpsMileage(samples,row.start,row.end,api,signal,openCache))
   }catch(e){
    signal.throwIfAborted()
    row.note='GPS 查询失败'
@@ -112,7 +95,7 @@ export function mileageSummary(days,date){
  const road=chosen.filter(d=>Number.isFinite(d.actual))
  const gps=chosen.filter(d=>Number.isFinite(d.gps))
  const sum=(rows,key)=>rows.length?rows.reduce((s,d)=>s+d[key],0):null
- return {gps:sum(gps,'gps'),actual:sum(road,'actual'),experience:sum(road,'experience'),
+ return {...gpsSummary(gps),gps:sum(gps,'gps'),actual:sum(road,'actual'),experience:sum(road,'experience'),
   optimized:sum(road,'optimized'),gpsDays:gps.length,roadDays:road.length,
   unmatched:road.reduce((n,r)=>n+(r.unmatched||0),0),notes:chosen.filter(d=>d.note||d.roadNote)}
 }
