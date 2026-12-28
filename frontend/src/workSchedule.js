@@ -67,3 +67,29 @@ export function makeCalendar(rows,start,length=30){
   return {day,week,count,tasks,volume,minutes,missing}
  })
 }
+
+// 批量采用登记值仍按各位置自己的历史基准日排班，只有手填才统一日期。
+export function batchSchedules(rows,source,target){
+ return rows.map(r=>{
+  let schedule,reason=''
+  if(source==='registered'){
+   schedule=registered(r,r.configured)
+   if(!r.configured)reason='无登记频次'
+   else if(!schedule)reason='登记未明确执行日期'
+   else if(!schedule.anchor){
+    if(schedule.period===1)schedule.anchor=target.anchor
+    else reason='缺少基准日'
+   }
+  }else if(source==='history'){
+   schedule=historical(r)
+   if(!schedule)reason='无明确历史规律'
+  }else if(source==='target')schedule=target
+  else if(source==='reset'){
+   schedule=null
+   if(!r.schedule)reason='已是建议状态'
+  }else throw Error('未知频次来源')
+  if(source!=='reset'&&!reason&&!validSchedule(schedule))reason='频次或日期不完整'
+  return {key:r.key,name:r.name,parent:source==='registered'&&r.sharedConfig,reason,
+   schedule:schedule?{...schedule,weekdays:[...(schedule.weekdays||[])]}:null}
+ })
+}

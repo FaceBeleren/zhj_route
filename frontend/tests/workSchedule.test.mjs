@@ -43,3 +43,28 @@ test('每日任务预览遵守最少出现天数，保留确认的低频位置�
  assert.equal(tasks[0].count,2)
  assert.equal(tasks[1].count,0)
 })
+
+import {batchSchedules} from '../src/workSchedule.js'
+test('批量登记保留错开的隔日相位，父点参考可明确采用，每日无访问也能排',()=>{
+ const a=row('A',(_,i)=>i%2===0),b=row('B',(_,i)=>i%2===1)
+ const configured={count:1,period:2}
+ const target={anchor:'2026-12-01'}
+ const out=batchSchedules([{...a,configured,sharedConfig:true},{...b,configured},
+  {configured:{count:1,period:1}},{configured},{configured:{count:2,period:7}},{}],'registered',target)
+ assert.equal(out[0].parent,true)
+ assert.notEqual(out[0].schedule.anchor,out[1].schedule.anchor)
+ assert.equal(out[2].schedule.anchor,target.anchor)
+ assert.ok(out.slice(0,3).every(x=>!x.reason&&validSchedule(x.schedule)))
+ assert.ok(out.slice(3).every(x=>x.reason))
+})
+test('批量用历史、每周固定和恢复建议不改变原始记录',()=>{
+ const rows=[row('A',()=>true),{key:'B'}]
+ const target={mode:'weekly',count:1,weekdays:[3,6]}
+ const result=batchSchedules(rows,'target',target)
+ assert.deepEqual(result[0].schedule,target)
+ assert.notEqual(result[0].schedule.weekdays,result[1].schedule.weekdays)
+ assert.ok(batchSchedules(rows,'target',{...target,weekdays:[]}).every(x=>x.reason))
+ assert.equal(batchSchedules(rows,'history',target).filter(x=>!x.reason).length,1)
+ assert.equal(batchSchedules([{...rows[0],schedule:target}],'reset',target)[0].schedule,null)
+ assert.equal(rows[0].schedule,undefined)
+})
