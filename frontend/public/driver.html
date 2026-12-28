@@ -31,11 +31,31 @@ dialog{border:0;color:inherit;border-radius:23px;width:min(92%,374px);max-height
 dialog .secondary,select{width:100%;margin-top:12px}select{font:inherit;border-radius:10px;padding:10px;border:1px solid #ccd6e2;margin-bottom:12px}
 #hint{position:absolute;top:calc(84px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#173759;color:white;font-size:13px;border-radius:12px;padding:8px 12px;width:max-content;max-width:90%;pointer-events:none}
 @media(max-height:680px){section{padding:8px 15px 12px}section:before{margin-bottom:5px}#metrics{margin:3px 0 8px}#next{padding:8px;margin-bottom:9px}.primary{min-height:47px}}
+#view{overflow:hidden}
+#map{overflow:hidden;top:0;left:0}
+#view{isolation:isolate}
+#markers,header,aside,#mode,#hint{z-index:1}
+#view #map{z-index:0}
+#markers{position:absolute;width:100%;height:calc(100% + 26px);pointer-events:none}
+.driving section{padding:9px 16px calc(13px + env(safe-area-inset-bottom))}
+.driving section:before,.driving #metrics,.driving section h2{display:none}
+.driving #next{background:white;padding:0 4px;margin-bottom:10px}
+.driving #distance,.driving .name{font-size:18px}
+.driving #list{position:absolute;bottom:calc(100% + 18px);left:15px;padding:0 12px;box-shadow:0 2px 9px #23375124}
+.driving section{overflow:visible}
+.driving #mode{display:none}
+.driving #brand b{font-size:32px;line-height:1.25}
+.driving #brand{gap:7px}
+#zoom{display:none}
+.driving #zoom{display:grid;gap:1px;background:#e2e9f1;border-radius:15px;box-shadow:0 2px 10px #20334a22}
+#zoom button{font-size:23px;box-shadow:none;border-radius:14px 14px 0 0}
+#zoom button:last-child{border-radius:0 0 14px 14px;color:inherit}
+@media(max-height:500px){.driving #zoom{display:none}}
 </style>
 <main>
-<div id="view"><svg id="map" aria-label="收运路线示意图"></svg>
+<div id="view"><svg id="map" aria-label="收运路线示意图"></svg><svg id="markers" aria-hidden="true"></svg>
 <header class="spread"><span class="row" id="brand"></span><button id="load"></button></header>
-<button id="mode"></button><aside><button aria-label="全程视图" id="fit"></button><button aria-label="跟随车辆" id="focusCar"></button></aside>
+<button id="mode"></button><aside><div id="zoom"><button id="closer" aria-label="放大">+</button><button id="farther" aria-label="缩小">−</button></div><button aria-label="全程视图" id="fit"></button><button aria-label="跟随车辆" id="focusCar"></button></aside>
 <div id="hint" hidden></div></div>
 <section id="panel"></section>
 <dialog id="modal"></dialog><input hidden id="file" type="file" accept=".xlsx,.csv,.json">
@@ -96,44 +116,121 @@ function streets(){
 }
 const base=streets()
 const map=$('map')
-let scale
+let scale,frame,heading=0,nearScale=0
+const roadBase=base.replace(/<text .*?<\/text>/g,'')
+const roads=[['锦绣路','花园街'],['花园街','东城路'],['东城路','公园南路'],['公园南路','文华西街','春晖路'],['春晖路','滨河西街'],['滨河支路','滨河路']]
+function segment(){
+ const leg=legs[idx]
+ let d=watch===null?progress:0
+ for(let i=1;i<leg.length;i++){
+ const a=leg[i-1],b=leg[i],l=len(a,b)
+ if(d<l||i===leg.length-1)return {a,b,i,remaining:Math.max(0,l-d)}
+ d-=l
+ }
+}
+function changeZoom(by){zoom=Math.min(6,Math.max(.45,zoom*by));draw()}
+$('closer').onclick=()=>changeZoom(1.35)
+$('farther').onclick=()=>changeZoom(1/1.35)
 function draw(){
  if(!route)return
- const w=map.clientWidth,h=map.clientHeight,all=legs.flat().concat([pos])
+ const w=$('markers').clientWidth,h=$('markers').clientHeight,all=legs.flat().concat([pos])
  const xs=all.map(p=>p[0]),ys=all.map(p=>p[1])
  const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys)
  const padTop= $('view').querySelector('header').offsetTop+85
- scale=zoom*(follow?(route.demo?1.55:.85):Math.min((w-100)/Math.max(1,right-left),(h-padTop-110)/Math.max(1,bottom-top),2))
- scale=Math.max(.000001,scale)
+ const driving=phase!=='ready'&&phase!=='done'
+ const near=follow&&driving
+ const seg=driving?segment():null
+ const target=watch!==null?legs[idx]?.at(-1):seg?.b
+ const dx=target?target[0]-pos[0]:0,dy=target?target[1]-pos[1]:0
+ const angle=dx||dy?Math.atan2(dx,-dy):seg?Math.atan2(seg.b[0]-seg.a[0],seg.a[1]-seg.b[1]):0
+ // 示例按道路朝向旋转。导入数据只有点位，保持北向上。
+ if(!near){heading=0;nearScale=0}
+ else{
+ const desired=route.demo?angle:0
+ const delta=Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading))
+ heading+=nearScale?delta*.32:delta
+ const meters=route.demo?seg.remaining*4:distance()
+ const wanted=route.demo?5+3*Math.max(0,1-meters/150):Math.max(.12,Math.min(2.4,h*.35/Math.max(1,meters)))
+ nearScale=nearScale&&route.demo&&phase==='moving'?nearScale*.8+wanted*.2:wanted
+ }
+ const overviewScale=Math.min((w-100)/Math.max(1,right-left),(h-padTop-110)/Math.max(1,bottom-top),2)
+ scale=Math.max(.000001,zoom*(near?nearScale:follow?(route.demo?1.55:.85):overviewScale))
  const [cx,cy]=center||(follow?pos:[(left+right)/2,(top+bottom)/2])
- const tx=w/2-cx*scale,ty=(h+padTop-110)/2-cy*scale
- const xy=p=>[p[0]*scale+tx,p[1]*scale+ty]
+ const ox=w/2,oy=near&&route.demo?h*.71:(h+padTop-110)/2
+ const cos=Math.cos(heading),sin=Math.sin(heading)
+ frame={cx,cy,cos,sin}
+ const xy=([x,y])=>[ox+scale*((x-cx)*cos+(y-cy)*sin),oy+scale*((y-cy)*cos-(x-cx)*sin)]
+ const tilt=near&&route.demo?42:0,rad=tilt*Math.PI/180
+ const depth=Math.max(600,h*1.32)
+ const extra=tilt?h:0
+ map.style.width=(w+extra*2)+'px'
+ map.style.height=(h+extra*2)+'px'
+ map.style.top=-extra+'px'
+ map.style.left=-extra+'px'
+ map.setAttribute('viewBox',[-extra,-extra,w+2*extra,h+2*extra].join(' '))
+ map.style.transformOrigin=(ox+extra)+'px '+(oy+extra)+'px'
+ map.style.transform=tilt?'perspective('+depth+'px) rotateX('+tilt+'deg)':'none'
+ // 让点位和车标保持正立，与倾斜的道路共用投影。
+ function screen(p){
+ const [x,y]=xy(p),k=1-(y-oy)*Math.sin(rad)/depth
+ return k<=0?[-100,-100]:[ox+(x-ox)/k,oy+(y-oy)*Math.cos(rad)/k]
+ }
  let s='<defs><pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" stroke="#dce4ec" fill="none"/></pattern></defs>'
- s+=route.demo?`<g transform="translate(${tx} ${ty}) scale(${scale})">${base}</g>`:'<rect width="100%" height="100%" fill="url(#grid)"/>'
+ s+=route.demo?`<g transform="translate(${ox} ${oy}) rotate(${-heading*180/Math.PI}) scale(${scale}) translate(${-cx} ${-cy})">${near?roadBase:base}</g>`:'<rect width="100%" height="100%" fill="url(#grid)"/>'
  const line=(p,color,width)=>`<polyline points="${p.map(xy).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`
  const path=legs.flat()
+ if(near){
+ if(route.demo){
+ const streets=legs.flat()
+ s+=line(streets,'#cbd5df',scale*13)+line(streets,'#f8fbfd',scale*12.5)
+ for(let i=1;i<streets.length;i++){
+ const a=streets[i-1],b=streets[i],l=len(a,b)
+ if(!l)continue
+ const [x,y]=xy(a)
+ const rot=Math.atan2(b[1]-a[1],b[0]-a[0])-heading
+ s+=`<g transform="translate(${x} ${y}) rotate(${rot*180/Math.PI}) scale(${scale})"><path d="M0 -3.5H${l}M0 3.5H${l}" stroke="#c1cfdd" stroke-width=".35" stroke-dasharray="3 2"/>${l>35?'<path d="M10 -5v10m2 -10v10m2 -10v10m2 -10v10" stroke="#dbe4ec" stroke-width="1.2"/>':''}</g>`
+ }
+ }
+ s+=line(path,'#a3c6f9',12)
+ const ahead=watch===null?[pos,...legs[idx].slice(seg.i)]:[pos,target]
+ s+=line(ahead,'white',26)+line(ahead,'#134cba',21)+line(ahead,'#288bff',15)
+ if(route.demo){
+ const [a,b]=xy(target)
+ for(let y=oy-82;y>b+20;y-=86){
+ if(y< -h)break
+ if(Math.abs(a-ox)<4)s+=`<path d="M${ox-5} ${y}l5 -6 5 6" stroke="white" stroke-width="3" fill="none"/>`
+ }
+ }
+ }else{
  s+=line(path,'white',12)+line(path,'#1658ce',8)+line(path,'#408cff',5)
  if(idx)s+=line(legs.slice(0,idx).flat(),'#83b9ad',8)
  if(watch!==null&&idx<points.length)s+=line([pos,legs[idx].at(-1)],'#00ac89',5)
- for(let i=0;i<legs.length;i++){
- const [x,y]=xy(legs[i].at(-1)),done=i<idx,last=i===points.length-1
- s+=`<g transform="translate(${x} ${y})"><circle r="16" cy="2" fill="#15365626"/><circle r="14.5" fill="${done?'#829ba7':last?'#f17a34':'#009975'}" stroke="white" stroke-width="3"/><text text-anchor="middle" y="5" fill="white" font-weight="bold" font-size="14">${done?'✓':i+1}</text></g>`
  }
- const [x,y]=xy(pos)
- const target=watch!==null?legs[idx]?.at(-1):legs[idx]?.find((p,j)=>j&&lengthOf(legs[idx].slice(0,j+1))>progress)||legs[idx]?.at(-1)
- const bearing=target?Math.atan2(target[0]-pos[0],pos[1]-target[1])*180/Math.PI:0
- s+=`<g transform="translate(${x} ${y}) rotate(${bearing})"><circle r="31" fill="#287cff26"/><circle r="21" fill="white"/><circle r="18" fill="#1168ff"/><path d="M0 -13L11 11 0 6 -11 11Z" fill="white"/></g>`
  map.innerHTML=s
+ let pins=''
+ if(near&&route.demo){
+ const road=roads[idx][seg.i-1]
+ pins+=`<g transform="translate(${w/2} ${oy+65})"><rect x="-47" y="-16" width="94" height="32" rx="16" fill="#243c58" opacity=".93"/><text y="5" text-anchor="middle" font-size="15" fill="white" font-weight="bold">${road}</text></g>`
+ }
+ for(let i=0;i<legs.length;i++){
+ if(near&&i!==idx)continue
+ const [x,y]=screen(legs[i].at(-1)),done=i<idx,last=i===points.length-1
+ pins+=`<g transform="translate(${x} ${y})">${near?'<path d="M0 0V-46" stroke="#08654b" stroke-width="4"/>':''}<g transform="translate(0 ${near?-58:0}) scale(${near?1.35:1})"><circle r="16" cy="2" fill="#15365626"/><circle r="14.5" fill="${done?'#829ba7':last?'#f17a34':'#009975'}" stroke="white" stroke-width="3"/><text text-anchor="middle" y="5" fill="white" font-weight="bold" font-size="14">${done?'✓':i+1}</text></g></g>`
+ }
+ const [x,y]=screen(pos)
+ const bearing=(angle-heading)*180/Math.PI
+ pins+=`<g transform="translate(${x} ${y}) rotate(${bearing})"><circle r="34" fill="#287cff26"/>${near?'<path d="M0 -30L22 21 0 12 -22 21Z" fill="#1266f5" stroke="white" stroke-width="4" stroke-linejoin="round"/><path d="M0 -22V10L16 16Z" fill="#0849b2"/>':'<circle r="21" fill="white"/><circle r="18" fill="#1168ff"/><path d="M0 -13L11 11 0 6 -11 11Z" fill="white"/>'}</g>`
+ $('markers').innerHTML=pins
 }
-new ResizeObserver(draw).observe(map)
-map.onwheel=e=>{e.preventDefault();zoom=Math.min(12,Math.max(.5,zoom*(e.deltaY<0?1.2:.83)));draw()}
+new ResizeObserver(draw).observe($('markers'))
+map.onwheel=e=>{e.preventDefault();changeZoom(e.deltaY<0?1.2:.83)}
 let drag
 map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);drag=e}
 map.onpointermove=e=>{
  if(!drag)return
- const matrix=map.querySelector('polyline').points[0]
- const anchor=legs[0][0]
- center=[anchor[0]+(map.clientWidth/2-matrix.x+drag.clientX-e.clientX)/scale,anchor[1]+((map.clientHeight+$('view').querySelector('header').offsetTop-25)/2-matrix.y+drag.clientY-e.clientY)/scale]
+ const {cx,cy,cos,sin}=frame
+ const dx=(drag.clientX-e.clientX)/scale,dy=(drag.clientY-e.clientY)/scale
+ center=[cx+dx*cos-dy*sin,cy+dx*sin+dy*cos]
  drag=e;draw()
 }
 map.onlostpointercapture=()=>drag=null
@@ -155,11 +252,12 @@ function guidance(){
  if(d>=l){d-=l;continue}
  const right=c&&(b[0]-a[0])*(c[1]-b[1])>(b[1]-a[1])*(c[0]-b[0])
  const msg=c?(right?'右转':'左转'):'到达目的地'
- $('brand').innerHTML=`<svg width="35" height="36" viewBox="0 0 32 32"><path d="${c?'M7 29V15Q7 10 12 10H26M19 3L26 10 19 17':'M16 29V4M6 14L16 4 26 14'}" transform="scale(${c&&!right?-1:1} 1) translate(${c&&!right?-32:0} 0)" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/></svg>${Math.ceil((l-d)*4)} 米后${msg} <span style="font-size:12px;opacity:.8">模拟导航</span>`
+ $('brand').innerHTML=`<svg width="35" height="36" viewBox="0 0 32 32"><path d="${c?'M7 29V15Q7 10 12 10H26M19 3L26 10 19 17':'M16 29V4M6 14L16 4 26 14'}" transform="scale(${c&&!right?-1:1} 1) translate(${c&&!right?-32:0} 0)" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/></svg><b>${Math.ceil((l-d)*4)}</b>米后${msg} <span style="font-size:12px;opacity:.8">模拟导航</span>`
  break
  }
 }
 function render(){
+ document.querySelector('main').classList.toggle('driving',!['ready','done'].includes(phase))
  guidance()
  draw()
  const live=watch!==null,done=phase==='done',p=points[idx],ready=phase==='ready',arrived=phase==='arrived'
@@ -169,7 +267,7 @@ function render(){
  $('panel').innerHTML=`<div class="row spread"><h2>${esc(route.name)}</h2><button class="link" id="list">${icon('list',18)}点位列表</button></div>
  <div id="metrics">${ready?`<b>${points.length}</b> 个点位<i></i><b>${(total/1000).toFixed(1)}</b> km${route.demo?`<i></i>约 <b>${Math.ceil(total/300+points.length*2)}</b> 分钟`:' · 点间直线'}`:`已完成 <b>${idx} / ${points.length}</b> 站<i></i>${done?'全程完成':arrived?'已到达':phase==='paused'?'已暂停':live?'定位导航':'模拟行驶中'}`}</div>
  <div id="next" class="row"><span class="num" style="background:${done||arrived?'#009975':'#176bf5'}">${done?'✓':idx+1}</span>
- <div class="grow"><small>${done?'本次任务':ready?'首站':arrived?'当前站':'前往'} · ${done?'已结束':esc(p.role)}</small><div class="name">${done?'全部点位已完成':esc(p.name)}</div></div>
+ <div class="grow"><small>${!ready&&!done?(idx+1)+"/"+points.length+" · ":""}${done?'本次任务':ready?'首站':arrived?'当前站':'前往'} · ${done?'已结束':esc(p.role)}</small><div class="name">${done?'全部点位已完成':esc(p.name)}</div></div>
  ${done?'':`<div style="text-align:right"><small>${arrived?'到站':route.demo?'距此':'直线距离'}</small><div id="distance" class="name">${arrived?'✓':live&&!gps?'定位中':fmt(distance())}</div></div>`}</div>
  <div class="row">${!ready&&!done?`<button class="secondary" id="end">退出</button>`:''}
  ${live&&!ready&&!arrived&&!done?`<a class="primary" target="_blank" rel="noopener" href="https://api.map.baidu.com/direction?origin=我的位置&destination=latlng:${p.lat},${p.lng}|name:${encodeURIComponent(p.name)}&mode=driving&coord_type=${route.coord}&region=${encodeURIComponent(route.city||'全国')}&output=html">百度导航 ↗</a><button class="secondary" id="manual">已到站</button>`:`<button class="primary" id="action">${icon(arrived?'check':ready?'go':phase==='moving'?'pause':'play')}${label}</button>`}</div>`
@@ -184,6 +282,7 @@ function render(){
  idx++;progress=0
  if(idx===points.length){phase='done';stopGps();overview();return render()}
  }
+ if(phase!=='paused')nearScale=0
  phase='moving';follow=true;center=null;zoom=1;clock=performance.now()
  if(live&&gps&&distance()<40&&gps.accuracy<=60)phase='arrived'
  render()
