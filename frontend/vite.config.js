@@ -13,7 +13,19 @@ export default defineConfig(async ({mode}) => {
     }
   }
   return {
-    plugins: [vue()],
+    plugins: [vue(), {
+      name: 'driver-map-config',
+      configureServer(server) {
+        server.middlewares.use('/driver-map.json', (_request, response) => {
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify({ak: server.config.env.VITE_BAIDU_MAP_AK || ''}))
+        })
+      },
+      generateBundle() {
+        const {VITE_BAIDU_MAP_AK: ak = ''} = loadEnv(mode, process.cwd(), 'VITE_')
+        this.emitFile({type: 'asset', fileName: 'driver-map.json', source: JSON.stringify({ak})})
+      }
+    }],
     server: {
       port: 5173,
       proxy: {

@@ -72,6 +72,17 @@ public class ClyxVehicleDayService {
         LocalDate date = LocalDate.parse(day);
         long start = date.atStartOfDay(CHINA).toInstant().toEpochMilli();
         long end = date.plusDays(1).atStartOfDay(CHINA).toInstant().toEpochMilli() - 1;
+        return trackWindow(carId, carCode, day, start, end);
+    }
+
+    public Map<String, Object> recentTrack(String unitId, String routeId, String carCode) {
+        String day = LocalDate.now(CHINA).toString();
+        String carId = verifiedCarId(unitId, routeId, carCode, day);
+        long now = System.currentTimeMillis();
+        return trackWindow(carId, carCode, day, now - 120000L, now);
+    }
+
+    private Map<String, Object> trackWindow(String carId, String carCode, String day, long start, long end) {
         JsonNode root = get("/gpsPosition/historyPosition.smvc?carId=" + enc(carId)
                 + "&startTime=" + start + "&endTime=" + end + "&stopTime=10&tenantId=" + enc(tenantId)
                 + "&userId=" + enc(userId));
