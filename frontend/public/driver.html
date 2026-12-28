@@ -296,9 +296,9 @@ function render(){
  $('view').classList.toggle('live',live)
  $('report').hidden=ready||done
  $('fix').hidden=!live
- $('fix').textContent=(source==='vehicle'?binding.carCode:'手机')+' · '+(gps?new Date(gps.time).toLocaleTimeString('zh-CN'):fixError||'获取定位中')+(bdRoute===route?' · 百度底图':' · 坐标示意')
+ updateFixLabel()
  $('confirm').hidden=!waiting
- if(waiting&&!started){started=Date.now();anchor=[...pos];$('confirm').style.setProperty('--angle','0deg');$('remain').textContent='60 秒'}
+ if(waiting&&!started){started=Date.now();anchorTime=gps?.time||started;anchor=[...pos];$('confirm').style.setProperty('--angle','0deg');$('remain').textContent='60 秒'}
  if(!waiting){started=0;anchor=null}
  $('mode').innerHTML=icon(live?'gps':'play',15,live?'#009975':'#1266f5')+(live?(source==='vehicle'?'车载定位':'手机定位'):route.demo?'模拟行驶':'定位来源 · 模拟')
  const total=legs.reduce((sum,l,i)=>sum+(!route.demo&&i===0?0:lengthOf(l)),0)*factor()
@@ -373,7 +373,7 @@ function project(lng,lat){
  const z=hypot(a,b)+.00002*sin(b*PI*3000/180),theta=atan2(b,a)+.000003*cos(a*PI*3000/180)
  return [z*cos(theta)+.0065,z*sin(theta)+.006]
 }
-let started=0,anchor=null,source='demo',binding={},generation=0,records=[],routeKey='',fixError=''
+let started=0,anchorTime=0,anchor=null,source='demo',binding={},generation=0,records=[],routeKey='',fixError=''
 let bd=null,bdRoute=null,bdCar,bdLine,bdFollow=false,bdIndex=-1,bdPins=[]
 function geo([x,y]){
  const p=points[0]
@@ -448,8 +448,15 @@ function refreshMap(reset=false){
  else bd.setViewport([here,...points.map(p=>new BMap.Point(p.lng,p.lat))],{margins:[100,48,90,48]})
  }else if(follow)bd.panTo(here,{noAnimation:true})
 }
+const maxAge=()=>source==='vehicle'?45000:30000
+function updateFixLabel(){
+ if(watch===null)return
+ const age=gps?Math.max(0,Math.floor((Date.now()-gps.time)/1000)):0
+ $('fix').textContent=(source==='vehicle'?binding.carCode:'手机')+' · '+(gps?new Date(gps.time).toLocaleTimeString('zh-CN',{hour12:false})+' · '+age+' 秒前':fixError||'获取定位中')+(bdRoute===route?' · 百度底图':' · 坐标示意')
+ $('fix').style.color=!gps||age>15?'#a34410':'#315170'
+}
 function fresh(){
- return source==='demo'||(gps&&Math.abs(Date.now()-gps.time)<=30000&&gps.accuracy<=60)
+ return source==='demo'||(gps&&Math.abs(Date.now()-gps.time)<=maxAge()&&gps.accuracy<=60)
 }
 function nearStop(){
  return fresh()&&distance()<=40&&!(gps?.speed>1.4)
@@ -465,11 +472,14 @@ function ring(){
  const seconds=Math.max(0,(Date.now()-started)/1000)
  $('confirm').style.setProperty('--angle',Math.min(360,seconds*6)+'deg')
  $('remain').textContent=Math.ceil(Math.max(0,60-seconds))+' 秒'
- if(seconds>=60)completeStop('auto')
+ if(seconds>=60){
+ if(source==='vehicle'&&gps&&gps.time-anchorTime<60000){$('remain').textContent='等定位';return}
+ completeStop('auto')
+ }
 }
 function completeStop(kind){
  if(phase!=='arrived'||!nearStop())return
- if(!saveEvent(kind,'')){started=Date.now();return}
+ if(!saveEvent(kind,'')){started=Date.now();anchorTime=gps?.time||started;return}
  started=0;anchor=null
  $('action').click()
  hint(kind==='auto'?'停满 1 分钟，已记录停靠':'已手动确认停靠')
@@ -478,7 +488,7 @@ setInterval(()=>{
  if(source!=='demo'&&gps&&!fresh()){
  gps=null;fixError='定位过期或精度不足';checkStop();render()
  }
- ring()
+ updateFixLabel();ring()
 },250)
 function snapshot(){
  const time=Date.now()
@@ -517,6 +527,7 @@ function saveEvent(kind,note,data=snapshot()){
 }
 function extraStop(){
  if(!fresh())return hint('定位无效，请等待新坐标')
+ if(gps?.speed>1.4)return hint('车辆仍在移动，请停车后再上报')
  const data=snapshot()
  popup('登记停车点',`<p>${esc(route.name)}<br>${source==='demo'?'模拟位置，仅在本机演示':'已锁定当前位置 · '+data.longitude.toFixed(6)+'，'+data.latitude.toFixed(6)}</p>
  <input id="note" maxlength="100" placeholder="点位名称或备注（选填）">
@@ -540,7 +551,7 @@ function historyList(){
 }
 function acceptFix(coords,xy){
  if(gps&&coords.time<=gps.time)return
- if(gps&&coords.time-gps.time>30000){started=0;anchor=null}
+ if(gps&&coords.time-gps.time>maxAge()){started=0;anchor=null}
  gps=coords;fixError=''
  if(!fresh()){gps=null;fixError='定位过期或精度不足'}
  else{pos=locationXY(...xy);if(idx===0)legs[0][0]=pos}
@@ -584,7 +595,7 @@ async function pollVehicle(run){
  .filter(p=>Number.isFinite(p.time)&&p.time<=Date.now()+5000&&Number.isFinite(p.longitude)&&Number.isFinite(p.latitude))
  .sort((a,b)=>b.time-a.time)[0]
  if(!p)throw Error()
- acceptFix({time:p.time,accuracy:0},[p.longitude,p.latitude])
+ acceptFix({time:p.time,accuracy:0,speed:p.speedKmh==null?null:p.speedKmh/3.6},[p.longitude,p.latitude])
  }catch{if(run===generation)lostFix('暂无车载数据，请检查岗位和车牌')}
  if(run===generation)setTimeout(()=>pollVehicle(run),5000)
 }
@@ -723,7 +734,23 @@ function baiduSample(){
  {name:'北侧收集点',lng:116.417,lat:39.919,role:'收集点'},
  {name:'西侧中转站',lng:116.412,lat:39.919,role:'中转站'}]})
 }
-if(location.search.includes('map=baidu'))baiduSample()
+async function previewVehicle(query){
+ const unitId=query.get('unitId'),routeId=query.get('routeId'),carCode=query.get('carCode')
+ const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
+ try{
+ if(!unitId||!routeId||!carCode)throw Error()
+ const res=await fetch('/api/flow-analysis/configured-points?'+new URLSearchParams({unitId,routeId,startDate:day,endDate:day}))
+ if(!res.ok)throw Error()
+ const rows=await res.json()
+ const plan=rows.filter(r=>+r.longitude&&+r.latitude).sort((a,b)=>(a.orderNum??Infinity)-(b.orderNum??Infinity))
+ if(!plan.length)throw Error()
+ loadRoute({name:carCode+' · 岗位 '+routeId,coord:'bd09ll',carCode,points:plan.map(r=>({name:r.facilityName,lng:+r.longitude,lat:+r.latitude,role:r.facilityTypeName||'收集点'}))})
+ binding={unitId,routeId,carCode};source='vehicle';watch='vehicle';paintReports();render();pollVehicle(generation)
+ }catch{loadRoute(sample);hint('岗位点位读取失败，已显示模拟示例')}
+}
+const entry=new URLSearchParams(location.hash.slice(1))
+if(entry.has('carCode'))previewVehicle(entry)
+else if(location.search.includes('map=baidu'))baiduSample()
 else loadRoute(sample)
 </script>
 </html>

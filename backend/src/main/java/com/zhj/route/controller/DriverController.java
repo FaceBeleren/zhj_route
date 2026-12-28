@@ -30,7 +30,7 @@ public class DriverController {
     @GetMapping("/positions")
     public Map<String, Object> positions(@RequestParam String unitId, @RequestParam String routeId,
                                          @RequestParam String carCode) {
-        return vehicles.recentTrack(unitId, routeId, carCode);
+        return vehicles.latestPosition(unitId, routeId, carCode);
     }
 
     public static class Report {
@@ -51,7 +51,7 @@ public class DriverController {
                 || !("bd09ll".equals(r.coord) || "wgs84".equals(r.coord) || "gcj02".equals(r.coord))
                 || r.longitude == null || r.latitude == null || !(Math.abs(r.longitude) <= 180)
                 || !(Math.abs(r.latitude) <= 90) || r.time <= 0 || r.fixTime <= 0
-                || Math.abs(r.time - r.fixTime) > 30000 || json.writeValueAsBytes(r).length > 8192) {
+                || Math.abs(r.time - r.fixTime) > ("vehicle".equals(r.source) ? 45000 : 30000) || json.writeValueAsBytes(r).length > 8192) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "停车上报数据无效");
         }
         Files.createDirectories(directory);

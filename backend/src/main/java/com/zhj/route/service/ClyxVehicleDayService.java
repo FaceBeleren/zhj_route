@@ -72,17 +72,6 @@ public class ClyxVehicleDayService {
         LocalDate date = LocalDate.parse(day);
         long start = date.atStartOfDay(CHINA).toInstant().toEpochMilli();
         long end = date.plusDays(1).atStartOfDay(CHINA).toInstant().toEpochMilli() - 1;
-        return trackWindow(carId, carCode, day, start, end);
-    }
-
-    public Map<String, Object> recentTrack(String unitId, String routeId, String carCode) {
-        String day = LocalDate.now(CHINA).toString();
-        String carId = verifiedCarId(unitId, routeId, carCode, day);
-        long now = System.currentTimeMillis();
-        return trackWindow(carId, carCode, day, now - 120000L, now);
-    }
-
-    private Map<String, Object> trackWindow(String carId, String carCode, String day, long start, long end) {
         JsonNode root = get("/gpsPosition/historyPosition.smvc?carId=" + enc(carId)
                 + "&startTime=" + start + "&endTime=" + end + "&stopTime=10&tenantId=" + enc(tenantId)
                 + "&userId=" + enc(userId));
@@ -105,6 +94,36 @@ public class ClyxVehicleDayService {
         result.put("carCode", carCode);
         result.put("carId", carId);
         result.put("day", day);
+        result.put("coordinateSystem", "BD09");
+        result.put("points", points);
+        return result;
+    }
+
+    /** 车管平台按车辆绑定设备读取 IoT 末点，坐标取 bMap，时间取终端 GPS 时间。 */
+    public Map<String, Object> latestPosition(String unitId, String routeId, String carCode) {
+        String day = LocalDate.now(CHINA).toString();
+        String carId = verifiedCarId(unitId, routeId, carCode, day);
+        JsonNode root = get("/gpsPosition/gpsLastPositions.smvc?carIds=" + enc(carId)
+                + "&tenantId=" + enc(tenantId) + "&userId=" + enc(userId));
+        if (root.path("result").asInt(-1) != 0 || !root.path("data").isArray()) {
+            throw new IllegalStateException("车载末点查询失败");
+        }
+        List<Map<String, Object>> points = new ArrayList<>();
+        for (JsonNode row : root.path("data")) {
+            if (!carId.equals(row.path("carId").asText()) || !carCode.equals(row.path("carCode").asText())
+                    || !row.path("gpsValid").asBoolean(false)) continue;
+            double lng = row.path("gpsLongitude").asDouble(Double.NaN);
+            double lat = row.path("gpsLatitude").asDouble(Double.NaN);
+            if (!(Math.abs(lng) <= 180 && Math.abs(lat) <= 90) || lng == 0 || lat == 0) continue;
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("longitude", lng);
+            point.put("latitude", lat);
+            point.put("equipmentTime", row.path("equipmentTime").asText(""));
+            if (row.path("gpsSpeed").isNumber()) point.put("speedKmh", row.path("gpsSpeed").asDouble());
+            points.add(point);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("carCode", carCode);
         result.put("coordinateSystem", "BD09");
         result.put("points", points);
         return result;

@@ -80,4 +80,24 @@ class ClyxVehicleDayServiceTest {
         assertEquals(118.1,(Double)rows.get(0).get("longitude"),.000001); server.verify();
     }
 
+
+    @Test
+    void latestPositionFiltersBadFixesAndOtherVehicles() {
+        String day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();
+        Map<String, Object> car = new HashMap<>();
+        car.put("vehicleId", "vehicle");
+        car.put("carCode", "A");
+        when(flow.vehicles("unit", "534", day, day)).thenReturn(Collections.singletonList(car));
+        RestTemplate http = (RestTemplate) ReflectionTestUtils.getField(service, "http");
+        MockRestServiceServer server = MockRestServiceServer.createServer(http);
+        String row = "{\"carId\":\"vehicle\",\"carCode\":\"A\",\"gpsValid\":true,\"gpsSpeed\":36,\"gpsLongitude\":118.1,\"gpsLatitude\":36.8,\"equipmentTime\":1798497441000}";
+        server.expect(requestTo("http://example.test/cloud/clyx/gpsPosition/gpsLastPositions.smvc?carIds=vehicle&tenantId=tenant&userId=user"))
+                .andRespond(withSuccess("{\"result\":0,\"data\":[" + row + "," + row.replace("true","false")
+                        + "," + row.replace("vehicle","other") + "]}", MediaType.APPLICATION_JSON));
+        Map<String, Object> result = service.latestPosition("unit", "534", "A");
+        java.util.List<?> points = (java.util.List<?>) result.get("points");
+        assertEquals(1, points.size());
+        assertEquals(36.0, ((Map<?, ?>) points.get(0)).get("speedKmh"));
+        server.verify();
+    }
 }
