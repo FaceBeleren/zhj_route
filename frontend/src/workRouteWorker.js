@@ -1,5 +1,7 @@
-import {optimize} from './workRouteOptimize.js'
+import {optimizeFuture} from './workFuture.js'
 self.onmessage=({data})=>{
- try{self.postMessage({result:optimize(data.draft,data.matrix)})}
- catch(e){self.postMessage({error:e.message})}
+ try{
+  const result=optimizeFuture(data.draft,data.matrix,progress=>self.postMessage({progress}))
+  self.postMessage({result})
+ }catch(e){self.postMessage({error:e.message})}
 }
