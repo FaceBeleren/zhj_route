@@ -78,3 +78,19 @@ test('首个方向不合适时换方向，连续失败时停止请求', async ()
   await assert.rejects(planLoop(origin, {pause: 0, search: async () => { calls++; throw Error('断网') }}), /断网/)
   assert.equal(calls, 3)
 })
+
+test('回程偏离起点和中途断开均不能作为环线', async () => {
+  const far = await walkThrough(loop(95), async (from,to)=>answer(from,to===origin?offset(to,0,150):to))
+  assert.equal(loopScore(far),null)
+  const broken = await walkThrough(loop(95), async (from,to)=>answer(offset(from,90,50),to))
+  assert.equal(loopScore(broken),null)
+})
+
+test('自选点数另加一站返回起点，取消后停止请求', async () => {
+  for (const count of [2,3,5]) {
+    const plan = await planLoop(origin,{count,length:500,search,pause:0})
+    assert.equal(plan.legs.length,count+1)
+    near(meters(plan.stops.at(-1),origin),0)
+  }
+  await assert.rejects(planLoop(origin,{active:()=>false,search}),/已取消/)
+})

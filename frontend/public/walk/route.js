@@ -33,9 +33,9 @@ export function offset([lng, lat], bearing, distance) {
 }
 
 // 三个点和起点落在同一个圆上，走一圈正好回来。
-export function loopStops(origin, bearing, radius) {
+export function loopStops(origin, bearing, radius, count = 3) {
   const center = offset(origin, bearing, radius)
-  return [-90, 0, 90].map(turn => offset(center, bearing + turn, radius))
+  return Array.from({length:count}, (_, i) => offset(center, bearing - 180 + 360 * (i + 1) / (count + 1), radius))
 }
 
 // 百度每一步的说明写在该步末尾，例如“走60米,右转进入惠工街”，转弯点是下一步的起点。
@@ -66,7 +66,7 @@ export async function walkThrough(points, search) {
   for (const [i, to] of points.slice(1).entries()) {
     const leg = buildLeg(await search(stops.at(-1), to))
     const end = leg.path.at(-1)
-    if (!end) throw Error('百度没有返回步行路线')
+    if (!end || leg.path.length < 2) throw Error('百度没有返回步行路线')
     legs.push(leg); stops.push(end); snaps.push(meters(to, end))
     if (snaps.at(-1) > 70 && i < points.length - 2) return {legs, stops, snaps, rejected: true}
   }
@@ -74,16 +74,19 @@ export async function walkThrough(points, search) {
 }
 
 // 返回 null 表示不适合步行测试；数值越小越合适。
-export function loopScore(plan) {
-  if (plan.rejected) return null
+export function loopScore(plan, target = 750, radius = 30) {
+  if (plan.rejected || plan.snaps.at(-1) > 30) return null
+  const unique = plan.stops.slice(0, -1)
+  if (unique.some((a, i) => unique.slice(i + 1).some(b => meters(a, b) < radius * 2 + 5))) return null
+  if (plan.legs.some((leg, i) => meters(leg.path[0], plan.stops[i]) > 30)) return null
   const total = plan.legs.reduce((sum, leg) => sum + leg.meters, 0)
   const snaps = plan.snaps.slice(1, -1)
   if (snaps.some(d => d > 70) || plan.legs.some(leg => leg.meters < 80 || leg.path.length < 2)) return null
-  if (total < 350 || total > 1600) return null
-  return Math.abs(total - 750) + snaps.reduce((sum, d) => sum + d, 0)
+  if (total < Math.max(300, target * .45) || total > Math.min(1800, target * 2.15)) return null
+  return Math.abs(total - target) + snaps.reduce((sum, d) => sum + d, 0)
 }
 
-export async function planLoop(origin, {bearing = 0, search, pause = 300}) {
+export async function planLoop(origin, {bearing = 0, search, pause = 300, length = 750, count = 3, radius: arrival = 30, active = () => true}) {
   let best = null
   let failure = null
   let failures = 0
@@ -91,11 +94,16 @@ export async function planLoop(origin, {bearing = 0, search, pause = 300}) {
   for (const [i, [turn, radius]] of tries.entries()) {
     if (i) await new Promise(resolve => setTimeout(resolve, pause))
     try {
-      const plan = await walkThrough([origin, ...loopStops(origin, bearing + turn, radius), origin], search)
-      const score = loopScore(plan)
+      const candidate = Math.max(radius * length / 750, 45 / Math.sin(Math.PI / (count + 1)))
+      const plan = await walkThrough([origin, ...loopStops(origin, bearing + turn, candidate, count), origin], (a,b) => {
+        if (!active()) throw Error('已取消')
+        return search(a,b)
+      })
+      const score = loopScore(plan, length, arrival)
       if (score !== null && (!best || score < best.score)) best = {score, plan}
       if (best?.score < 400) break
     } catch (error) {
+      if (!active()) throw error
       failure = error
       if (++failures === 3) break
     }
