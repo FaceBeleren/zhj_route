@@ -207,7 +207,7 @@
   </template>
   <template v-else-if="plan">
    <div class="days">
-    <button :class="{active:!day}" @click="date=''">主线概览</button>
+    <button :class="{active:!day}" @click="date=''">{{plan.version===3?'全局总览':'主线概览'}}</button>
     <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{plan.branch?(d.variant===2?' B':' A'):''}}{{d.problems?' ⚠':''}}</button>
    </div>
    <div v-if="day" class="daily">
@@ -215,7 +215,8 @@
     <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
     <span v-else>当天无收运任务</span>
    </div>
-   <p>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
+   <WorkOverview v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
+   <p v-else>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
    <article v-for="(trip,index) in (day||plan.version!==3?trips:[])" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
      <span>{{trip.enabled.length}} 个任务 <template v-if="day">· 桶容量合计 {{trip.liters.toLocaleString()}} L{{options.limit?" · 约 "+(trip.liters/options.litersPerTon).toFixed(2)+" 吨":""}}{{trip.missing?'（部分未配置）':''}}</template>{{day&&trip.end?' · '+clock(trip.end.arrival)+' 卸料':''}}</span>
@@ -246,6 +247,7 @@ import {windowChanges,applyWindows} from '../workWindowSync.js'
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ParkingMap from './ParkingMap.vue'
 import WorkRoadMap from './WorkRoadMap.vue'
+import WorkOverview from './WorkOverview.vue'
 import {gpsReviews,reviewedRows} from '../workCircuit.js'
 import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'

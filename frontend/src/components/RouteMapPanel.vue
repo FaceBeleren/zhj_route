@@ -145,7 +145,7 @@
             <circle :cx="point.x" :cy="point.y" r="2.2" :style="fallbackMarkerStyle(point, props.showOriginal ? '#475569' : point.routeColor || props.markerColor)">
               <title>{{ pointTitle(point) }}</title>
             </circle>
-            <text v-if="point.labelAlways || labelsVisible" :x="point.x + 2.8" :y="point.y - 2">
+            <text v-if="!point.hideLabel && (point.labelAlways || labelsVisible)" :x="point.x + 2.8" :y="point.y - 2">
               {{ point.label }}
             </text>
           </g>
@@ -160,7 +160,7 @@
               <circle :cx="point.x" :cy="point.y" r="2.2" class="plot-point-original" :style="fallbackMarkerStyle(point, '#dc2626')">
                 <title>{{ pointTitle(point) }}</title>
               </circle>
-              <text v-if="point.labelAlways || labelsVisible" :x="point.x + 2.8" :y="point.y - 2">
+              <text v-if="!point.hideLabel && (point.labelAlways || labelsVisible)" :x="point.x + 2.8" :y="point.y - 2">
                 {{ point.label }}
               </text>
             </g>
@@ -176,7 +176,7 @@
               <circle :cx="point.x" :cy="point.y" r="2.2" class="plot-point-optimized" :style="fallbackMarkerStyle(point, point.routeColor || props.markerColor)">
                 <title>{{ pointTitle(point) }}</title>
               </circle>
-              <text v-if="point.labelAlways || labelsVisible" :x="point.x + 2.8" :y="point.y - 2">
+              <text v-if="!point.hideLabel && (point.labelAlways || labelsVisible)" :x="point.x + 2.8" :y="point.y - 2">
                 {{ point.label }}
               </text>
             </g>
@@ -220,6 +220,8 @@ const props = defineProps({
   },
   routeLayers: { type: Array, default: () => [] },
   viewportPoints: { type: Array, default: () => [] },
+  // 由外部指定视野。传入新数组时重新定位，此时点击图例只突出图层，不改变视野。
+  focusPoints: { type: Array, default: null },
   displayChoices: { type: Array, default: () => [] },
   focusLegendOnClick: { type: Boolean, default: false },
   multiSelectLegend: { type: Boolean, default: false },
@@ -400,6 +402,10 @@ function toggleLegendFocus(layer) {
   }
   if (focusedLayerKey.value === String(layer.key)) {
     clearLegendFocus()
+    return
+  }
+  if (props.focusPoints) {
+    focusedLayerKey.value = String(layer.key)
     return
   }
   if (!savedLegendViewport && mapInstance) savedLegendViewport = { center: mapInstance.getCenter(), zoom: mapInstance.getZoom() }
@@ -674,7 +680,7 @@ function drawBaiduMap(BMap) {
     if (props.pointsOnly || props.selectableMarkers) marker.addEventListener('click', () => emit('select-point', point))
     marker.setTitle(`${point.facilityName || String(point.facilityId || index + 1)}${semanticLabel ? `（${semanticLabel}）` : ''}${point.flowVisitTitle ? `；${point.flowVisitTitle}` : ''}${point.comparisonArrivalTime ? ` 到达${point.comparisonArrivalTime}` : ''}`)
     mapInstance.addOverlay(marker)
-    if (labelsVisible.value) {
+    if (labelsVisible.value && !point.hideLabel) {
       const label = new BMap.Label(overviewLayers.value.length ? point.label : String(index + 1), {
         offset: new BMap.Size(12, -18)
       })
@@ -721,6 +727,7 @@ function markerAppearance(point, fallbackColor) {
   }
   if (point.flowThrough) return { fill: '#ffffff', stroke: point.routeColor || fallbackColor, strokeWidth: 2.6, center: point.routeColor || fallbackColor }
   if (point.comparisonSelected) return { fill: props.changedPointColor, stroke: point.timeWindowViolation ? '#dc2626' : '#ffffff', strokeWidth: point.timeWindowViolation ? 3.5 : 2.4, center: '#ffffff' }
+  if (point.hollow) return { fill: '#ffffff', stroke: point.routeColor || fallbackColor, strokeWidth: 2.6, center: point.routeColor || fallbackColor }
   if (point.timeWindowViolation) return { fill: '#dc2626', stroke: '#ffffff', strokeWidth: 2.4, center: '#ffffff' }
   if (point.scheduleSkipped) return { fill: '#ffffff', stroke: '#71889a', strokeWidth: 2.4, center: '#ffffff' }
   if (props.showPointSemantics) {
@@ -738,6 +745,7 @@ function fallbackMarkerStyle(point, fallbackColor) {
 }
 
 function pointSemanticLabel(point) {
+  if (point.note) return point.note
   if (point.flowMapMarker) return `收运${point.flowCollectionCount}次、途经${point.flowThroughCount}次`
   if (point.flowThrough) return '流水途经，未收运'
   if (point.comparisonSelected) return point.timeWindowViolation ? '本次选中或挪动；到达时间超出时间窗' : '本次选中或挪动'
@@ -800,8 +808,21 @@ function addMapControls(BMap) {
   })
 }
 
+function fitFocusPoints(BMap) {
+  const points = normalizeRoutePoints(props.focusPoints || []).map((point) => new BMap.Point(point.longitude, point.latitude))
+  if (!points.length) return false
+  if (points.length === 1) mapInstance.centerAndZoom(points[0], 17)
+  else mapInstance.setViewport(points, { margins: [48, 48, 48, 48] })
+  return true
+}
+watch(() => props.focusPoints, () => { if (mapInstance && window.BMap) fitFocusPoints(window.BMap) })
+
 function fitMapViewportOnce(BMap) {
   if (mapViewportFitted) return
+  if (fitFocusPoints(BMap)) {
+    mapViewportFitted = true
+    return
+  }
   const viewport = allPoints.value.map((point) => new BMap.Point(point.longitude, point.latitude))
   if (viewport.length > 1) {
     mapInstance.setViewport(viewport, {
@@ -883,6 +904,9 @@ function normalizeRoutePoints(points) {
       latitude: Number(point.latitude),
       label: String(point.flowVisitLabel ?? point.overviewOrder ?? index + 1),
       routeColor: point.routeColor,
+      hollow: Boolean(point.hollow),
+      hideLabel: Boolean(point.hideLabel),
+      note: point.note,
       flowThrough: Boolean(point.flowThrough),
       flowMapMarker: Boolean(point.flowMapMarker),
       flowCollectionCount: Number(point.flowCollectionCount || 0),
