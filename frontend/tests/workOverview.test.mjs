@@ -7,7 +7,7 @@ import {renderToString} from 'vue/server-renderer'
 import {futureDraft,settings,optimizeFuture} from '../src/workFuture.js'
 import {defaults} from '../src/workRouteDraft.js'
 import {shiftDate} from '../src/workSchedule.js'
-import {overview,overviewLegs,movedStops,shortFrequency} from '../src/workOverview.js'
+import {routeGraph,overview,overviewLegs,movedStops,shortFrequency} from '../src/workOverview.js'
 
 // 奇数日收 x 时走 a-x-c-b，其余日期走 a-b-c。
 function sample(){
@@ -73,4 +73,18 @@ test('总览组件可渲染两种走法、调序和未纳入清单',async()=>{
   const html=await renderToString(createSSRApp(Component,{...sample(),api:async()=>[]}))
   for(const text of ['A 走法','B 走法','A / B 对比','收「x」的日期','未纳入位置 · 5 个','30 天内无执行日','无坐标，无法上图'])assert.ok(html.includes(text),text)
  }finally{await server.close()}
+})
+
+test('总览只连接同日相邻站，互斥支线保留日期和直通走法',()=>{
+ const slots=['a','b','x','y'].map((id,i)=>({id,key:id,main:i<2}))
+ const draft={slots,base:{key:'base'},dump:{key:'dump'}}
+ const days=[[0,2,1],[0,3,1],[0,1],[1,0]].map((seq,i)=>({variant:i===3?2:1,day:String(i),
+  stops:[...seq,5,4].map(index=>({index,trip:1}))}))
+ const plan={optimized:{days}}
+ const g=routeGraph(plan,draft,1)
+ assert.equal(g.groups.length,1)
+ assert.deepEqual(g.groups[0].paths.map(p=>[p.points.map(x=>x.id),p.dates]),[[['x'],['0']],[['y'],['1']],[[],['2']]])
+ assert.equal(g.legs.find(l=>l.from.key==='a'&&l.to.key==='b').kind,'skip')
+ assert.ok(!g.legs.some(l=>l.from.key==='x'&&l.to.key==='y'))
+ assert.deepEqual(routeGraph(plan,draft,2).legs.map(l=>l.to.key),['b','a','dump','base'])
 })

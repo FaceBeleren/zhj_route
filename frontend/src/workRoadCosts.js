@@ -135,6 +135,15 @@ export async function edgeCosts(all,road,speed,api,signal,progress=()=>{},openCa
 
 export async function dayRoads(markers,stops,api,signal,progress=()=>{}){
  const edges=markers.slice(1).map((b,i)=>[markers[i],b,stops[i].trip,i]).filter(([a,b])=>coord(a)!==coord(b))
+ return loadLegs(edges,api,signal,progress)
+}
+
+// 总览可以包含多条不连续的支线，不能按上段终点推导下段起点。
+export function overviewRoads(legs,api,signal,progress=()=>{}){
+ const edges=legs.map(({from,to,trip},i)=>[from,to,trip,i]).filter(([a,b])=>coord(a)!==coord(b))
+ return loadLegs(edges,api,signal,progress)
+}
+async function loadLegs(edges,api,signal,progress){
  const found=await lookup(edges,api,signal,true)
  const lines=[],missing=[]
  let failures=0

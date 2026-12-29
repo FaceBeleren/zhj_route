@@ -97,3 +97,63 @@ export function overviewLegs(variant,draft,only){
  if(last&&!only)legs.push({from:draft.dump,to:draft.base,trip:last})
  return legs
 }
+
+
+// 从逐日排程抽取实际相邻边。只在执行过的日期上连线，不把互斥位置串成一段道路。
+export function routeGraph(plan,draft,variant){
+ const {slots,base,dump}=draft
+ const days=plan.optimized.days.filter(d=>(d.variant||1)===variant&&d.stops.length)
+ const edges=new Map(),byTrip=new Map(),visits=new Map()
+ for(const day of days){
+  let from=base
+  const trips=new Map()
+  for(const {index,trip} of day.stops){
+   const to=slots[index]||(index===slots.length?base:dump)
+   const id=JSON.stringify([trip,from.id||from.key,to.id||to.key])
+   if(!edges.has(id))edges.set(id,{from,to,trip,dates:[]})
+   edges.get(id).dates.push(day.day)
+   if(slots[index]){
+    if(!trips.has(trip))trips.set(trip,[])
+    trips.get(trip).push(to)
+    if(!visits.has(to.id))visits.set(to.id,[])
+    visits.get(to.id).push({day:day.day,trip})
+   }
+   from=to
+  }
+  for(const [trip,points] of trips){
+   if(!byTrip.has(trip))byTrip.set(trip,[])
+   byTrip.get(trip).push({day:day.day,points})
+  }
+ }
+ const groups=[]
+ for(const [trip,rows] of byTrip){
+  // 只有所有执行日都经过且相对顺序一致的点可以作分支的公共边界。
+  const first=rows[0].points
+  const positions=rows.map(r=>new Map(r.points.map((s,i)=>[s.id,i])))
+  let anchors=[]
+  for(const p of first){
+   if(positions.every(m=>m.has(p.id)&&(!anchors.length||m.get(p.id)>m.get(anchors.at(-1).id))))anchors.push(p)
+  }
+  let prev=null
+  for(const next of [...anchors,null]){
+   const paths=new Map()
+   rows.forEach(({day,points},i)=>{
+    const part=points.slice(prev?positions[i].get(prev.id)+1:0,next?positions[i].get(next.id):points.length)
+    const k=JSON.stringify(part.map(p=>p.id))
+    if(!paths.has(k))paths.set(k,{points:part,dates:[]})
+    paths.get(k).dates.push(day)
+   })
+   if(paths.size>1)groups.push({trip,from:prev||(trip===1?base:dump),to:next||dump,
+    paths:[...paths.values()].sort((a,b)=>b.dates.length-a.dates.length)})
+   prev=next
+  }
+ }
+ const legs=[...edges.values()].map(l=>{
+  const ends=[l.from,l.to].filter(p=>p.id)
+  const optional=ends.some(p=>!p.main||visits.get(p.id)?.length<days.length)
+  const kind=ends.some(p=>p.kind==='按需')?'extra':optional?'periodic':
+   l.dates.length<days.length?'skip':'main'
+  return {...l,kind}
+ })
+ return {legs,groups,visits}
+}

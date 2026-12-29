@@ -127,7 +127,7 @@
             class="plot-line optimized"
             :style="{ stroke: props.optimizedColor }"
           />
-          <polyline v-for="layer in fallbackOverviewLayers" v-if="!props.pointsOnly && showOptimizedLine" :key="`overview-${layer.key}`" :points="layer.line" class="plot-line optimized" :style="{ stroke: layer.color, strokeDasharray: layer.gpsActual || layer.templateReference ? '8 5' : undefined, strokeWidth: legendLayerSelected(layer) ? 2.3 : undefined, opacity: legendLayerVisible(layer) ? 1 : 0.14 }" />
+          <polyline v-for="layer in fallbackOverviewLayers" v-if="!props.pointsOnly && showOptimizedLine" :key="`overview-${layer.drawId ?? layer.key}`" :points="layer.line" class="plot-line optimized" :style="{ stroke: layer.color, strokeDasharray: layer.gpsActual || layer.templateReference ? '8 5' : undefined, strokeWidth: legendLayerSelected(layer) ? 2.3 : undefined, opacity: legendLayerVisible(layer) ? 1 : 0.14 }" />
           <polyline v-for="(line, index) in fallbackHighlightLines" v-if="!hasLegendSelection" :key="`highlight-${index}`" :points="line" class="plot-line optimized" style="stroke:#8b5cf6;stroke-width:1.5" />
           <text v-if="fallbackPlaybackPoint && hasCustomPlaybackChoices" :x="fallbackPlaybackPoint.x" :y="fallbackPlaybackPoint.y" text-anchor="middle" dominant-baseline="central" font-size="6">🚚</text>
           <circle
@@ -170,7 +170,7 @@
           <div class="plot-title">{{ optimizedLabel }}顺序</div>
           <svg :viewBox="fallbackFocusViewBox" role="img" aria-label="优化后路线坐标预览" @click="inspectFallbackGps">
             <polyline v-if="!overviewLayers.length" :points="routePlot.optimized.line" class="plot-line optimized" :style="{ stroke: props.optimizedColor }" />
-            <polyline v-for="layer in fallbackOverviewLayers" v-if="!props.pointsOnly && showOptimizedLine" :key="`overview-detail-${layer.key}`" :points="layer.line" class="plot-line optimized" :style="{ stroke: layer.color, strokeDasharray: layer.gpsActual || layer.templateReference ? '8 5' : undefined, strokeWidth: legendLayerSelected(layer) ? 2.3 : undefined, opacity: legendLayerVisible(layer) ? 1 : 0.14 }" />
+            <polyline v-for="layer in fallbackOverviewLayers" v-if="!props.pointsOnly && showOptimizedLine" :key="`overview-detail-${layer.drawId ?? layer.key}`" :points="layer.line" class="plot-line optimized" :style="{ stroke: layer.color, strokeDasharray: layer.gpsActual || layer.templateReference ? '8 5' : undefined, strokeWidth: legendLayerSelected(layer) ? 2.3 : undefined, opacity: legendLayerVisible(layer) ? 1 : 0.14 }" />
             <polyline v-for="(line, index) in fallbackHighlightLines" v-if="!hasLegendSelection" :key="`optimized-highlight-${index}`" :points="line" class="plot-line optimized" style="stroke:#8b5cf6;stroke-width:1.5" />
             <g v-for="point in routePlot.optimized.points" :key="point.key">
               <circle :cx="point.x" :cy="point.y" r="2.2" class="plot-point-optimized" :style="fallbackMarkerStyle(point, point.routeColor || props.markerColor)">
@@ -295,6 +295,7 @@ const overviewLayers = computed(() => props.routeLayers.map((layer, index) => {
   const segments = layer.segments || []
   return { key: layer.key ?? index, label: layer.label || `第${index + 1}趟`, color: layer.color || '#1f6fca', points, segments,
     gpsActual: Boolean(layer.gpsActual), templateReference: Boolean(layer.templateReference), tripIndex: layer.tripIndex,
+    separate: Boolean(layer.separate),
     geometry: pathCoordinatesFromSegments(segments, points) }
 }))
 const selectedLegendLayers = computed(() => overviewLayers.value.filter(layer => selectedLayerKeys.value.has(String(layer.key))))
@@ -321,10 +322,16 @@ const fallbackFocusViewBox = computed(() => {
   const padding = 6
   return `${minX - padding} ${minY - padding} ${Math.max(16, maxX - minX + padding * 2)} ${Math.max(16, maxY - minY + padding * 2)}`
 })
+// 分支总览保留图例和聚焦的趟次粒度，绘制时逐条输出独立道路，避免虚构连接线。
+const drawLayers = computed(() => overviewLayers.value.flatMap(layer => layer.separate
+  ? layer.segments.map((segment, i) => ({ ...layer, drawId: layer.key + '-' + i,
+    geometry: normalizeRoutePoints(segment.path || []), color: segment.color || layer.color,
+    templateReference: Boolean(segment.dashed) }))
+  : [layer]))
 const fallbackOverviewLayers = computed(() => {
   if (!routePlot.value) return []
   const bounds = boundsFor([...originalAllPoints.value, ...optimizedAllPoints.value, ...pendingAllPoints.value])
-  return overviewLayers.value.map(layer => ({ ...layer, line: projectRoute(layer.geometry, bounds).line }))
+  return drawLayers.value.map(layer => ({ ...layer, line: projectRoute(layer.geometry, bounds).line }))
 })
 const pendingAllPoints = computed(() => normalizeRoutePoints(props.pendingPoints))
 const originalLinePoints = computed(() => (showOriginalLine.value ? originalAllPoints.value : []))
@@ -494,7 +501,7 @@ function drawCapturedRouteOverlays(canvas, target) {
     drawProjectedRoute(context, originalGeometryPoints.value, project, { color: '#d84f4f', width: 4, opacity: 0.8, dashed: true })
   }
   if (!props.pointsOnly && showOptimizedLine.value) {
-    if (overviewLayers.value.length) overviewLayers.value.forEach(layer => drawProjectedRoute(context, layer.geometry, project, { color: layer.color, width: legendLayerSelected(layer) ? 7 : layer.gpsActual || layer.templateReference ? 3 : 5, opacity: legendLayerVisible(layer) ? 0.9 : 0.14, dashed: layer.gpsActual || layer.templateReference }))
+    if (overviewLayers.value.length) drawLayers.value.forEach(layer => drawProjectedRoute(context, layer.geometry, project, { color: layer.color, width: legendLayerSelected(layer) ? 7 : layer.gpsActual || layer.templateReference ? 3 : 5, opacity: legendLayerVisible(layer) ? 0.9 : 0.14, dashed: layer.gpsActual || layer.templateReference }))
     else drawProjectedRoute(context, optimizedGeometryPoints.value, project, { color: props.optimizedColor, width: 5, opacity: 0.9 })
     if (!hasLegendSelection.value) props.highlightSegments.forEach(segment => {
       drawProjectedRoute(context, normalizeRoutePoints(segment.path || []), project, { color: '#8b5cf6', width: 7, opacity: 0.95 })
@@ -656,7 +663,7 @@ function drawBaiduMap(BMap) {
     drawPolyline(BMap, originalGeometryPoints.value, '#d84f4f', 4, 0.8, 'dashed')
   }
   if (!props.pointsOnly && showOptimizedLine.value) {
-    if (overviewLayers.value.length) overviewLayers.value.forEach(layer => {
+    if (overviewLayers.value.length) drawLayers.value.forEach(layer => {
       const line = drawPolyline(BMap, layer.geometry, layer.color, legendLayerSelected(layer) ? 7 : layer.gpsActual || layer.templateReference ? 3 : 5, legendLayerVisible(layer) ? 0.9 : 0.14, layer.gpsActual || layer.templateReference ? 'dashed' : 'solid')
       if (layer.gpsActual) line?.addEventListener('click', inspectBaiduGps)
     })

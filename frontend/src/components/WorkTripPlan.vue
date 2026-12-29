@@ -2,7 +2,7 @@
  <section class="trip-plan">
   <header>
    <div><h3>未来规划 · {{work.params.carCodes.join('、')}}</h3>
-    <p>先确定常走的顺序，再按出车前确认的任务插入周期点和临时点。未来 30 天共用一套方案，最多两种走法。</p>
+    <p>固定分趟可把周期点排进主线，出车当天跳过不用收的点。未来 30 天共用一套方案，最多两种走法。</p>
    </div>
    <button v-if="running" @click="stop">停止计算</button>
    <button v-else class="primary" @click="generate" :disabled="!!preview.error||checking||testing">{{options.road?'生成推荐路线':'直线试排'}}</button>
@@ -30,6 +30,10 @@
    <label>至少出现（天）<input type="number" min="1" v-model.number="options.minDays"></label>
    <label>主线到访率（%）<input type="number" min="1" max="100" v-model.number="options.threshold"></label>
    <label>分趟方式<select v-model="options.free"><option :value="false">固定分趟</option><option :value="true">自由分趟</option></select></label>
+   <label v-if="!options.free">周期点顺序<select :value="options.periodicMode||'auto'" @change="options.periodicMode=$event.target.value">
+    <option value="auto">自动推荐</option><option value="fixed">固定顺序</option><option value="dynamic">逐日插入</option>
+   </select></label>
+   <label v-if="!options.free&&(options.periodicMode||'auto')==='auto'">允许多走（%）<input type="number" min="0" max="100" step="0.1" :value="options.extraPercent??1" @input="options.extraPercent=$event.target.value===''?'':Number($event.target.value)"></label>
    <label class="check"><input type="checkbox" v-model="options.branches">自动寻找分支</label>
    <label class="check"><input type="checkbox" v-model="options.limit">校验估算载重</label>
    <template v-if="options.limit">
@@ -37,7 +41,7 @@
     <label>每吨折合桶容（L）<input type="number" min="1" v-model.number="options.litersPerTon"></label>
    </template>
   </fieldset>
-  <p v-if="options.free">允许在已有趟次间移动任务，保留指定趟次和卸料次数。{{options.limit?'':'未校验载重，执行前需核实各趟是否装得下。'}}</p>
+  <p v-if="options.free">周期点逐日插入，允许在已有趟次间移动任务，保留指定趟次和卸料次数。{{options.limit?'':'未校验载重，执行前需核实各趟是否装得下。'}}</p>
   <p v-if="options.limit">按桶容量与填写的换算值估算每趟重量。仅在桶数及换算值可靠时使用。</p>
   <details class="preview" v-if="taskDay">
    <summary>出车前添加临时任务 · 已选 {{extraCount}} 次</summary>
@@ -64,7 +68,7 @@
   </details>
   <p v-if="preview.error" class="warn">{{preview.error}}</p>
   <template v-else>
-   <p>主线 {{mainCount}} 站 · 周期插入 {{draft.slots.filter(s=>s.kind==="周期").length}} 站 · 按需 {{draft.slots.filter(s=>s.kind==="按需").length}} 站 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。按访问位置计数，重复收运分别计站。到访率决定主线，确认频次决定执行日。</p>
+   <p>主线 {{mainCount}} 站 · 周期 {{draft.slots.filter(s=>s.kind==="周期").length}} 站 · 按需 {{draft.slots.filter(s=>s.kind==="按需").length}} 站 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。按访问位置计数，重复收运分别计站。到访率决定主线，确认频次决定执行日。</p>
    <details class="preview">
     <summary>查看主线、周期和按需位置</summary>
     <div class="classes">
@@ -86,17 +90,34 @@
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
   <template v-if="plan&&!actual">
+   <section v-if="plan.comparison" class="guide">
+    <header><strong>30 天周期点顺序 · {{plan.comparison.mode==='auto'?'推荐':'已选'}}{{plan.stable?'固定顺序':'逐日插入'}}</strong>
+     <span>两种排法有 {{plan.comparison.changed}} 天顺序不同</span></header>
+    <div style="overflow:auto">
+     <table><thead><tr><th>排法</th><th>全程里程</th><th>等待</th><th>约束冲突</th><th>前后互换的点对</th></tr></thead>
+      <tbody><tr v-for="k in ['fixed','dynamic']" :key="k" :class="{chosen:(k==='fixed')===!!plan.stable}">
+       <td>{{k==='fixed'?'固定顺序':'逐日插入'}}</td><td>{{(plan.comparison[k].distance/1000).toFixed(3)}} km</td>
+       <td>{{Math.round(plan.comparison[k].wait/60)}} 分</td><td>{{plan.comparison[k].issues}} 次</td><td>{{plan.comparison[k].reversed}} 对</td>
+      </tr></tbody>
+     </table>
+    </div>
+    <p><template v-if="Math.abs(plan.comparison.additional)<0.5">两种排法里程相同。</template><template v-else>固定比逐日插入{{plan.comparison.additional>0?'多走':'少走'}} {{(Math.abs(plan.comparison.additional)/1000).toFixed(3)}} km。</template>
+     <template v-if="plan.comparison.mode==='auto'">{{plan.comparison.conflict?'固定后部分日期新增约束冲突。':plan.comparison.tooFar?'增幅超过 '+plan.comparison.limit+'% 的上限。':'增幅在 '+plan.comparison.limit+'% 以内，各日均未增加冲突。'}}</template>
+    </p>
+    <small>同一趟、同一走法内，两个站共同出车时出现过相反顺序，就计为一对。按需点不计入。两种排法使用相同的未来任务。</small>
+   </section>
+   <p v-else-if="plan.version===3&&!options.free">已保存的旧方案可继续查看，重新规划可比较两种周期点排法。</p>
    <section v-if="plan.version===3" class="guide">
-    <header><strong>司机走法 · {{!mainCount?'按日动态安排':plan.branch?'2 种':'1 种'}} · {{options.free?'可跨趟调度':'固定分趟'}}</strong>
-     <button v-if="mainCount" @click="guideCsv" :disabled="!!plan.optimized.issues">导出司机路线说明</button>
+    <header><strong>司机走法 · {{!mainCount&&!plan.stable?'按日动态安排':plan.branch?'2 种':'1 种'}} · {{options.free?'可跨趟调度':'固定分趟'}}</strong>
+     <button v-if="mainCount||plan.stable" @click="guideCsv" :disabled="!!plan.optimized.issues">导出司机路线说明</button>
     </header>
     <p v-if="plan.branch">第 {{plan.branch.trip}} 趟{{plan.branch.inverted?"不收":"收"}}「{{plan.branch.name}}」时走 B，其他日期走 A。预计 {{plan.branch.count}} 天走 B。</p>
-    <p v-else>{{options.branches?'未找到值得单独保留的分支。':'已关闭分支筛选。'}}{{!mainCount?'缺少稳定的高频点，按当天任务动态排路。':'沿用同一主线，按当天任务增减站点。'}}</p>
+    <p v-else>{{options.branches?'未找到值得单独保留的分支。':'已关闭分支筛选。'}}{{!mainCount&&!plan.stable?'缺少稳定的高频点，按当天任务动态排路。':'沿用同一主线，按当天任务增减站点。'}}</p>
     <div v-for="g in guides" :key="g.trip" class="guideRow">
      <b>第 {{g.trip}} 趟</b>
      <div><div><b v-if="g.b">A · </b>{{g.a}}</div><div v-if="g.b" class="alternate"><b>B · </b>{{g.b}}</div></div>
     </div>
-    <small>仅列主线先后，缺席点跳过。{{options.free?'自由分趟可改变各趟任务。':''}}出车前请按日期查看实际执行顺序。分支要求历史和未来两组各至少 5 天，切换日平均少走至少 100 米且综合成本下降。</small>
+    <small>{{plan.stable?'主线和周期点按表中顺序走，当天不收的站跳过，按需点另行插入。':'仅列主线先后，缺席点跳过，周期点和按需点逐日插入。'}}{{options.free?'自由分趟可改变各趟任务。':''}}出车前请按日期查看实际执行顺序。分支要求历史和未来两组各至少 5 天，切换日平均少走至少 100 米且综合成本下降。</small>
    </section>
    <p v-if="plan.version!==3" class="warn">当前为已保存的旧版结果，重新生成后使用主线与分支规划。</p>
    <div class="metrics">
@@ -215,7 +236,7 @@
     <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
     <span v-else>当天无收运任务</span>
    </div>
-   <WorkOverview v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
+   <WorkOverview @date="date=$event" v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
    <p v-else>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
    <article v-for="(trip,index) in (day||plan.version!==3?trips:[])" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
@@ -484,16 +505,16 @@ const guides=computed(()=>{
  const slots=draft.value.slots
  return [...new Set(slots.map(s=>s.trip))].map(trip=>{
   const label=a=>a.map(id=>slots.find(s=>s.id===id)).filter(s=>s?.trip===trip)
-   .map(s=>s.name+(s.n>1?' · 第'+s.n+'次':'')).join(' → ')||'按当天任务安排'
-  return {trip,a:label(plan.value.main),b:plan.value.branch?.trip===trip?label(plan.value.alternate):''}
+   .map(s=>s.name+(s.n>1?' · 第'+s.n+'次':'')+(plan.value.stable&&!s.daily?'〔'+s.frequency+'〕':'')).join(' → ')||'按当天任务安排'
+  return {trip,a:label(plan.value.stable?.a??plan.value.main),b:plan.value.branch?.trip===trip?label(plan.value.stable?.b??plan.value.alternate):''}
  })
 })
 function guideCsv(){
  const b=plan.value.branch
- const rows=[['车辆','趟次','走法','适用条件','主线顺序（当天未安排的站跳过，插入点见每日顺序）','卸料站']]
+ const rows=[['车辆','趟次','走法','适用条件',plan.value.stable?'固定顺序（当天不收的站跳过，按需点见每日顺序）':'主线顺序（当天未安排的站跳过，插入点见每日顺序）','卸料站']]
  for(const g of guides.value){
   const line=(v,condition,path)=>rows.push([historyCar.value,g.trip,v,condition,path,draft.value.dump.name])
-  line('A',g.b?(b.inverted?'收':'不收')+b.name:'常规',g.a)
+  line(g.b?'A':'共用',g.b?(b.inverted?'收':'不收')+b.name:'常规',g.a)
   if(g.b)line('B',(b.inverted?'不收':'收')+b.name,g.b)
  }
  saveCsv(rows,'司机走法')
@@ -563,4 +584,5 @@ button.active,button.primary{color:white;background:#185ebc}
 .path button.focused{outline:2px solid #2468d4}.path button.bad{border-color:#eb9a52}
 small{display:block;margin-top:4px}
 article header{margin-top:0}.path{margin-bottom:0}
+.guide tr.chosen td{background:#e5f6ef;color:#006753;font-weight:600}
 </style>
