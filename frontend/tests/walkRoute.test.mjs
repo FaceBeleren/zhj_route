@@ -1,38 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {guide, locate, loopScore, loopStops, meters, offset, parseRoute, planLoop, pointAt} from '../public/walk/route.js'
+import {buildLeg, guide, locate, loopScore, loopStops, meters, offset, planLoop, pointAt, toBaidu, walkThrough} from '../public/walk/route.js'
 
-const origin = [123.4315, 41.8057]
+const origin = [123.4430, 41.8135]
 const near = (actual, expected, tolerance = 1) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} ≉ ${expected}`)
 
-function response(points, snap = 5) {
-  return {
-    code: 'Ok',
-    waypoints: points.map(location => ({location, distance: snap})),
-    routes: [{legs: points.slice(1).map((to, i) => {
-      const from = points[i], corner = [to[0], from[1]]
-      return {duration: 100, steps: [
-        {name: '', geometry: {coordinates: [from, corner]}, maneuver: {type: 'depart', modifier: 'left'}},
-        {name: '市府大路', geometry: {coordinates: [corner, to]}, maneuver: {type: 'turn', modifier: 'right'}},
-        {name: '', geometry: {coordinates: [to, to]}, maneuver: {type: 'arrive'}}
-      ]}
-    })}]
-  }
+// 模拟百度返回：先东西向，再南北向，拐点坐标会重复出现
+function answer(from, to) {
+  const corner = [to[0], from[1]]
+  return {path: [from, corner, corner, to], steps: [
+    {at: from, text: '从起点向正东方向出发,走100米,右转进入惠工街'},
+    {at: corner, text: '沿惠工街走60米,到达终点'}
+  ]}
 }
+const search = async (from, to) => answer(from, to)
+const loop = radius => [origin, ...loopStops(origin, 0, radius), origin]
 
-test('三个测试点围成一圈，间距足够区分', () => {
-  const stops = loopStops(origin, 30, 95)
-  const loop = [origin, ...stops, origin]
-  for (let i = 1; i < loop.length; i++) near(meters(loop[i - 1], loop[i]), 95 * Math.SQRT2)
+test('WGS-84 转百度坐标，偏移量在合理范围', () => {
+  // 天安门附近的常用对照值
+  const [lng, lat] = toBaidu([116.391265, 39.907339])
+  near(lng, 116.4038, .0003)
+  near(lat, 39.9150, .0003)
+  assert.deepEqual(toBaidu([0, 0]), [0, 0])
 })
 
-test('解析分段路径并给出下一个转弯', () => {
-  const to = offset(offset(origin, 90, 100), 0, 60)
-  const [leg] = parseRoute(response([origin, to])).legs
+test('三个测试点围成一圈，间距足够区分', () => {
+  const points = loop(95)
+  for (let i = 1; i < points.length; i++) near(meters(points[i - 1], points[i]), 95 * Math.SQRT2)
+})
+
+test('百度的转弯说明对应到下一步的起点', () => {
+  const leg = buildLeg(answer(origin, offset(offset(origin, 90, 100), 0, 60)))
   near(leg.meters, 160)
   assert.equal(leg.path.length, 3)
   const first = guide(leg, 20)
-  assert.equal(first.text, '右转进入市府大路')
+  assert.deepEqual([first.arrow, first.text], ['↱', '右转进入惠工街'])
   near(first.meters, 80)
   assert.equal(guide(leg, 110).text, '到达本站')
   near(guide(leg, 110).meters, 50)
@@ -48,19 +50,31 @@ test('原路折返时沿用已有进度，不跳回去程', () => {
   near(meters(pointAt(path, 350), here), 0)
 })
 
-test('排除吸附过远、站距过短的环线', () => {
-  const points = [origin, ...loopStops(origin, 0, 95), origin]
-  assert.notEqual(loopScore(parseRoute(response(points))), null)
-  assert.equal(loopScore(parseRoute(response(points, 90))), null)
-  assert.equal(loopScore(parseRoute(response([origin, ...loopStops(origin, 0, 20), origin]))), null)
+test('下一段从上一段实际到达的位置出发', async () => {
+  const starts = []
+  const plan = await walkThrough(loop(95), async (from, to) => {
+    starts.push(from)
+    return answer(from, offset(to, 0, 10))
+  })
+  assert.deepEqual(starts.slice(1), plan.stops.slice(1, -1))
+  near(plan.snaps[1], 10)
+})
+
+test('排除吸附过远、站距过短的环线', async () => {
+  assert.notEqual(loopScore(await walkThrough(loop(95), search)), null)
+  assert.equal(loopScore(await walkThrough(loop(20), search)), null)
+  let calls = 0
+  const far = await walkThrough(loop(95), async (from, to) => { calls++; return answer(from, offset(to, 0, 90)) })
+  assert.equal(loopScore(far), null)
+  assert.equal(calls, 1)
 })
 
 test('首个方向不合适时换方向，连续失败时停止请求', async () => {
   let calls = 0
-  const plan = await planLoop(origin, {pause: 0, request: async points => parseRoute(response(points, ++calls === 1 ? 90 : 5))})
-  assert.equal(calls, 2)
+  const plan = await planLoop(origin, {pause: 0, search: async (from, to) => answer(from, ++calls === 1 ? offset(to, 0, 90) : to)})
   assert.equal(plan.legs.length, 4)
+  assert.equal(calls, 5)
   calls = 0
-  await assert.rejects(planLoop(origin, {pause: 0, request: async () => { calls++; throw Error('断网') }}), /断网/)
-  assert.equal(calls, 2)
+  await assert.rejects(planLoop(origin, {pause: 0, search: async () => { calls++; throw Error('断网') }}), /断网/)
+  assert.equal(calls, 3)
 })

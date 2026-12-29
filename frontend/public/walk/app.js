@@ -1,11 +1,11 @@
-import {fetchRoute, guide, locate, meters, planLoop, pointAt} from './route.js'
+import {guide, locate, meters, planLoop, pointAt, toBaidu, walkThrough} from './route.js'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c])
 const fmt = m => m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' 米'
 const STOP_SECONDS = 60, ARRIVE = 30, LEAVE = 45, STALE = 30000, WEAK = 60
-const DEMO = [123.4315, 41.8057] // 模拟模式固定用沈阳市府广场附近
-const STATE = 'walk-state-v1', RECORDS = 'walk-records-v1'
+const DEMO = [123.4430, 41.8135] // 模拟模式固定用沈阳惠工街附近，BD-09
+const STATE = 'walk-state-v2', RECORDS = 'walk-records-v2'
 
 let phase = 'home', simulated = false, route = null, idx = 0, fix = null, along = 0, joined = false
 let started = 0, following = true, bearing = Math.floor(Math.random() * 360), track = []
@@ -30,55 +30,104 @@ function hint(text) {
   hintTimer = setTimeout(() => { $('hint').hidden = true }, 3500)
 }
 
-// ---------- 地图 ----------
-let map, me, circle, trail, layers
+// ---------- 百度地图 ----------
+let loading
+function loadBaidu() {
+  if (window.BMap?.Map) return Promise.resolve()
+  loading ||= (async () => {
+    const ak = window.WALK_BAIDU_AK || (await (await fetch('/driver-map.json')).json()).ak
+    if (!ak) throw Error('没有配置百度地图密钥')
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      const timer = setTimeout(() => reject(Error('百度地图加载超时，请检查网络')), 15000)
+      window.walkBaiduReady = () => { clearTimeout(timer); resolve() }
+      script.onerror = () => { clearTimeout(timer); reject(Error('百度地图加载失败，请检查网络')) }
+      script.src = 'https://api.map.baidu.com/api?v=3.0&ak=' + encodeURIComponent(ak) + '&callback=walkBaiduReady'
+      document.head.append(script)
+    })
+  })().catch(error => { loading = null; throw error })
+  return loading
+}
+const bp = p => new BMap.Point(p[0], p[1])
+const lp = p => [p.lng, p.lat]
+function searchWalk(from, to) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('百度步行规划超时，请重试')), 12000)
+    const walking = new BMap.WalkingRoute(map, {onSearchComplete: result => {
+      clearTimeout(timer)
+      const line = walking.getStatus() === 0 && result?.getPlan(0)?.getRoute(0)
+      if (!line) return reject(Error('百度没有找到可走的路线，换个位置再试'))
+      resolve({
+        path: line.getPath().map(lp),
+        steps: Array.from({length: line.getNumSteps()}, (_, i) => ({at: lp(line.getStep(i).getPosition()), text: line.getStep(i).getDescription(false)}))
+      })
+    }})
+    walking.search(bp(from), bp(to))
+  })
+}
+
+let map, opened = false, me, circle, trail, layers = []
 function openMap(center) {
   $('view').hidden = false
-  if (map) { map.invalidateSize(); return }
-  map = L.map('map', {zoomControl: false}).setView([center[1], center[0]], 17)
-  let loaded = 0, failed = 0
-  L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', {
-    maxNativeZoom: 18, maxZoom: 19, attribution: '© OpenStreetMap 贡献者'
-  }).on('tileload', () => loaded++).on('tileerror', () => {
-    if (++failed === 6 && !loaded) hint('底图加载不出来，路线和计时仍可使用')
-  }).addTo(map)
-  layers = L.layerGroup().addTo(map)
-  trail = L.polyline([], {color: '#7a4be0', weight: 3, opacity: .65}).addTo(map)
-  map.on('dragstart', () => { following = false; $('follow').hidden = phase === 'home' })
+  opened = true
+  if (!map) {
+    map = new BMap.Map('map', {enableMapClick: false})
+    map.enableScrollWheelZoom()
+    map.addEventListener('dragstart', () => { following = false; $('follow').hidden = !['moving', 'arrived'].includes(phase) })
+  }
+  map.centerAndZoom(bp(center), 18)
 }
-const ll = p => [p[1], p[0]]
-function pin(text, cls, position) {
-  return L.marker(ll(position), {icon: L.divIcon({className: '', html: `<div class="pin ${cls}">${text}</div>`, iconSize: [30, 30]})}).addTo(layers)
+function closeMap() {
+  map?.clearOverlays()
+  me = circle = trail = null
+  layers = []; opened = false
+}
+function badge(html, size, position, zIndex) {
+  const label = new BMap.Label(html, {position: bp(position), offset: new BMap.Size(-size / 2, -size / 2)})
+  label.setStyle({border: '0', padding: '0', background: 'transparent'})
+  map.addOverlay(label)
+  label.setZIndex(zIndex)
+  return label
 }
 function drawRoute() {
-  if (!map || !route) return
-  layers.clearLayers()
+  if (!opened || !route) return
+  layers.forEach(o => map.removeOverlay(o))
+  layers = []
   const last = route.legs.length - 1
   const order = route.legs.map((_, i) => i).sort((a, b) => (a === idx) - (b === idx))
   for (const i of order) {
-    L.polyline(route.legs[i].path.map(ll), {
-      color: i < idx ? '#98a6b5' : i === idx ? '#146cff' : '#7fb0ef', weight: i === idx ? 8 : 5,
-      dashArray: route.straight ? '8 9' : null
-    }).addTo(layers)
+    const line = new BMap.Polyline(route.legs[i].path.map(bp), {
+      strokeColor: i < idx ? '#98a6b5' : i === idx ? '#146cff' : '#7fb0ef', strokeWeight: i === idx ? 8 : 5, strokeOpacity: .9
+    })
+    map.addOverlay(line); layers.push(line)
   }
-  route.stops.forEach((s, i) => pin(i < idx ? '✓' : i === last ? '回' : i + 1, i < idx ? 'done' : i === idx && phase !== 'ready' ? 'now' : '', s.at))
-  records.filter(r => r.kind === 'extra' && r.routeId === route.id).forEach(r => pin('P', 'extra', [r.longitude, r.latitude]))
+  const pin = (text, cls, at, z) => layers.push(badge(`<div class="pin ${cls}">${text}</div>`, 30, at, z))
+  route.stops.forEach((s, i) => {
+    const now = i === idx && phase !== 'ready'
+    pin(i < idx ? '✓' : i === last ? '回' : i + 1, i < idx ? 'done' : now ? 'now' : '', s.at, now ? 500 : 300)
+  })
+  records.filter(r => r.kind === 'extra' && r.routeId === route.id).forEach(r => pin('P', 'extra', [r.longitude, r.latitude], 400))
 }
 function drawMe() {
-  if (!map || !fix) return
-  const p = ll(fix.at)
+  if (!opened || !fix) return
+  const p = bp(fix.at)
   if (!me) {
-    circle = L.circle(p, {radius: fix.accuracy, color: '#1266f5', weight: 1, fillOpacity: .08, interactive: false}).addTo(map)
-    me = L.marker(p, {icon: L.divIcon({className: '', html: '<div class="me"></div>', iconSize: [22, 22]}), zIndexOffset: 1000}).addTo(map)
+    circle = new BMap.Circle(p, fix.accuracy, {strokeColor: '#1266f5', strokeWeight: 1, strokeOpacity: .5, fillColor: '#1266f5', fillOpacity: .08})
+    trail = new BMap.Polyline([], {strokeColor: '#7a4be0', strokeWeight: 3, strokeOpacity: .65})
+    map.addOverlay(circle); map.addOverlay(trail)
+    me = badge('<div class="me"></div>', 22, fix.at, 900)
   }
-  me.setLatLng(p)
-  circle.setLatLng(p).setRadius(fix.accuracy)
-  trail.setLatLngs(track.map(ll))
-  if (following && ['moving', 'arrived'].includes(phase)) map.setView(p, Math.max(map.getZoom(), 18), {animate: false})
+  me.setPosition(p)
+  circle.setCenter(p); circle.setRadius(fix.accuracy)
+  trail.setPath(track.map(bp))
+  if (following && ['moving', 'arrived'].includes(phase)) {
+    if (map.getZoom() < 18) map.centerAndZoom(p, 18)
+    else map.panTo(p, {noAnimation: true})
+  }
 }
 function overview() {
-  if (!route || !map) return
-  map.fitBounds(L.latLngBounds(route.legs.flatMap(l => l.path.map(ll))), {padding: [38, 38], maxZoom: 18, animate: false})
+  if (!route || !opened) return
+  map.setViewport(route.legs.flatMap(l => l.path.map(bp)), {margins: [45, 38, 50, 38], enableAnimation: false})
 }
 
 // ---------- 定位 ----------
@@ -88,7 +137,7 @@ function geoError(error) {
   if (error?.code === 3) return '定位超时。请走到窗边或室外再试'
   return '暂时拿不到定位，请检查手机定位服务'
 }
-const toFix = ({coords: c, timestamp}) => ({at: [c.longitude, c.latitude], accuracy: c.accuracy, time: Math.min(timestamp, Date.now())})
+const toFix = ({coords: c, timestamp}) => ({at: toBaidu([c.longitude, c.latitude]), gps: [c.longitude, c.latitude], accuracy: c.accuracy, time: Math.min(timestamp, Date.now())})
 const options = {enableHighAccuracy: true, timeout: 15000, maximumAge: 0}
 function currentPosition() {
   return new Promise((resolve, reject) => {
@@ -130,11 +179,11 @@ function onFix(next) {
   drawMe()
 }
 async function reroute() {
-  if (rerouting || simulated || route.straight || Date.now() - lastReroute < 20000) return
+  if (rerouting || simulated || Date.now() - lastReroute < 20000) return
   rerouting = true; lastReroute = Date.now()
   const target = idx, current = route
   try {
-    const plan = await fetchRoute([fix.at, route.stops[idx].at])
+    const plan = await walkThrough([fix.at, route.stops[idx].at], searchWalk)
     if (route !== current || idx !== target || phase !== 'moving') return
     route.legs[idx] = plan.legs[0]
     along = 0; joined = false
@@ -166,7 +215,7 @@ function finishStop(kind) {
 function addRecord(kind, name) {
   records.unshift({
     kind, name, routeId: route.id, simulated, time: new Date().toISOString(),
-    longitude: +fix.at[0].toFixed(6), latitude: +fix.at[1].toFixed(6), accuracy: Math.round(fix.accuracy),
+    coord: 'bd09ll', gps: fix.gps || null, longitude: +fix.at[0].toFixed(6), latitude: +fix.at[1].toFixed(6), accuracy: Math.round(fix.accuracy),
     toStop: kind === 'extra' ? null : Math.round(meters(fix.at, route.stops[idx].at))
   })
   if (!write(RECORDS, records)) hint('手机存储不可用，刷新后记录会丢失')
@@ -181,7 +230,7 @@ function reset() {
   stopWatch(); wakeLock?.release?.(); wakeLock = null
   localStorage.removeItem(STATE)
   phase = 'home'; route = null; idx = 0; fix = null; track = []; started = 0; simulated = false
-  if (map) { map.remove(); map = me = circle = trail = layers = null }
+  closeMap()
   render()
 }
 async function generate(useSimulation) {
@@ -194,20 +243,23 @@ async function generate(useSimulation) {
     else if (!fix || fix.accuracy > WEAK || Date.now() - fix.time > STALE) fix = await currentPosition()
     if (run !== busy) return
     if (fix.accuracy > 200) throw Error(`定位精度只有 ±${Math.round(fix.accuracy)} 米。请打开“精确位置”，或走到室外再试`)
+    render('正在加载百度地图…')
+    await loadBaidu()
+    if (run !== busy) return
     openMap(fix.at); drawMe()
     render('正在找附近的步行路线，大约几秒…')
-    const plan = await planLoop(fix.at, {bearing})
+    const plan = await planLoop(fix.at, {bearing, search: searchWalk})
     if (run !== busy) return
-    setRoute(plan, false)
+    setRoute(plan)
   } catch (error) {
     if (run !== busy) return
     phase = 'home'
     render('', error.message)
   }
 }
-function setRoute(plan, straight) {
+function setRoute(plan) {
   const names = ['一号测试点', '二号测试点', '三号测试点', '回到起点']
-  route = {id: Date.now().toString(36), straight, legs: plan.legs, stops: plan.stops.slice(1).map((at, i) => ({name: names[i], at}))}
+  route = {id: Date.now().toString(36), legs: plan.legs, stops: plan.stops.slice(1).map((at, i) => ({name: names[i], at}))}
   idx = 0; phase = 'ready'; track = []
   render(); overview(); save()
 }
@@ -218,7 +270,7 @@ function render(message = '', error = '') {
   $('guide').hidden = $('fix').hidden = $('report').hidden = !running
   $('follow').hidden = !running || following
   $('confirm').hidden = phase !== 'arrived'
-  $('view').hidden = !map
+  $('view').hidden = !opened
   drawRoute()
   const panel = $('panel')
   if (phase === 'planning') panel.innerHTML = `<h2>${esc(message)}</h2><p>请保持页面打开。</p><button class="secondary" id="cancel">取消</button>`
@@ -230,7 +282,7 @@ function render(message = '', error = '') {
       <button class="primary" id="locate">用手机定位生成路线</button>
       ${old?.route && ['moving', 'ready'].includes(old.phase) ? '<button class="secondary" id="resume" style="margin-top:10px">继续上次的路线</button>' : ''}
       <button class="secondary" id="sim" style="margin-top:10px">不出门，先看模拟</button>
-      <p style="margin-bottom:0">点上面的按钮后，你的坐标会发给 OpenStreetMap 的公共服务（服务器在德国），用来查步行路线和加载地图。停靠和上报记录只存在这台手机里。</p>`
+      <p style="margin-bottom:0">点上面的按钮后，你的坐标会发给百度地图，用来查步行路线和加载底图。停靠和上报记录只存在这台手机里。</p>`
   }
   if (phase === 'ready') {
     const total = route.legs.reduce((s, l) => s + l.meters, 0)
@@ -262,7 +314,7 @@ function render(message = '', error = '') {
     }
   })
   if (running) updateLive()
-  map?.invalidateSize()
+  if (opened) map.checkResize()
 }
 function bind(actions) {
   for (const [id, action] of Object.entries(actions)) if ($(id)) $(id).onclick = action
@@ -306,7 +358,7 @@ function showList() {
     <button class="secondary" id="copy" style="margin-top:12px">复制测试数据（含坐标）</button>`, {
     copy: async () => {
       try {
-        await navigator.clipboard.writeText(JSON.stringify({route, track, records: rows}))
+        await navigator.clipboard.writeText(JSON.stringify({coord: 'bd09ll', route, track, records: rows}))
         $('copy').textContent = '已复制，可以粘贴发出'
       } catch { $('copy').textContent = '复制失败，请允许剪贴板权限' }
     }
@@ -332,6 +384,7 @@ async function resume() {
   render('正在获取手机位置…')
   try {
     const now = await currentPosition()
+    await loadBaidu()
     if (run !== busy) return
     fix = now; route = old.route; idx = old.idx; track = old.track || []; phase = old.phase
     along = 0; joined = false; following = true

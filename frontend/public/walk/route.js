@@ -1,6 +1,23 @@
-// 步行测试路线：全部使用 WGS-84 坐标 [经度, 纬度]，与 iPhone 定位和 OSM 底图一致。
-const SERVICE = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/'
+// 步行测试路线：全部使用百度 BD-09 坐标 [经度, 纬度]，手机的 WGS-84 定位先转换再使用。
 const RAD = Math.PI / 180
+
+// WGS-84 近似换算到 BD-09，与 driver.html 使用同一套公式
+export function toBaidu([lng, lat]) {
+  if (lng < 72 || lng > 138 || lat < 1 || lat > 56) return [lng, lat]
+  const {sin, cos, PI, sqrt, abs, atan2, hypot} = Math
+  const x = lng - 105, y = lat - 35, r = lat * RAD
+  const wave = (a, b, t) => 2 / 3 * (a * sin(t * PI) + b * sin(t * PI / 3))
+  const common = 2 / 3 * (20 * sin(6 * x * PI) + 20 * sin(2 * x * PI))
+  const dy = -100 + 2 * x + 3 * y + .2 * y * y + .1 * x * y + .2 * sqrt(abs(x)) + common + wave(20, 40, y)
+    + 2 / 3 * (160 * sin(y * PI / 12) + 320 * sin(y * PI / 30))
+  const dx = 300 + x + 2 * y + .1 * x * x + .1 * x * y + .1 * sqrt(abs(x)) + common + wave(20, 40, x)
+    + 2 / 3 * (150 * sin(x * PI / 12) + 300 * sin(x * PI / 30))
+  const e = .006693421622965943, m = 1 - e * sin(r) ** 2
+  const a = lng + dx * 180 * sqrt(m) / (6378245 * cos(r) * PI)
+  const b = lat + dy * 180 * m ** 1.5 / (6378245 * (1 - e) * PI)
+  const z = hypot(a, b) + .00002 * sin(b * PI * 3000 / 180), theta = atan2(b, a) + .000003 * cos(a * PI * 3000 / 180)
+  return [z * cos(theta) + .0065, z * sin(theta) + .006]
+}
 
 export function meters(a, b) {
   const x = (b[0] - a[0]) * 111320 * Math.cos((a[1] + b[1]) / 2 * RAD)
@@ -21,33 +38,44 @@ export function loopStops(origin, bearing, radius) {
   return [-90, 0, 90].map(turn => offset(center, bearing + turn, radius))
 }
 
-export function parseRoute(data) {
-  const route = data?.routes?.[0]
-  if (data?.code !== 'Ok' || !route) throw Error('步行路线服务没有返回结果')
-  return {
-    snaps: data.waypoints.map(w => w.distance),
-    stops: data.waypoints.map(w => w.location),
-    legs: route.legs.map(leg => {
-      const path = []
-      const steps = []
-      let along = 0
-      for (const step of leg.steps) {
-        const line = step.geometry.coordinates
-        steps.push({at: along, type: step.maneuver.type, modifier: step.maneuver.modifier || '', name: step.name || ''})
-        for (const p of line) {
-          const last = path.at(-1)
-          if (last && last[0] === p[0] && last[1] === p[1]) continue
-          if (last) along += meters(last, p)
-          path.push(p)
-        }
-      }
-      return {path, steps, meters: along, seconds: leg.duration}
-    })
+// 百度每一步的说明写在该步末尾，例如“走60米,右转进入惠工街”，转弯点是下一步的起点。
+export function buildLeg({path: raw, steps: rawSteps}) {
+  const path = [], ends = []
+  let total = 0
+  for (const p of raw) {
+    const last = path.at(-1)
+    if (last && last[0] === p[0] && last[1] === p[1]) continue
+    if (last) total += meters(last, p)
+    path.push(p); ends.push(total)
   }
+  const steps = []
+  let cursor = 0
+  for (let i = 1; i < rawSteps.length; i++) {
+    let hit = cursor
+    while (hit < path.length && meters(path[hit], rawSteps[i].at) > 1) hit++
+    if (hit === path.length) continue
+    cursor = hit
+    steps.push({at: ends[hit], text: rawSteps[i - 1].text.split(/[,，]/).at(-1).trim()})
+  }
+  return {path, steps, meters: total}
+}
+
+// 逐段查询；下一段从上一段实际到达的路边位置出发。
+export async function walkThrough(points, search) {
+  const legs = [], stops = [points[0]], snaps = [0]
+  for (const [i, to] of points.slice(1).entries()) {
+    const leg = buildLeg(await search(stops.at(-1), to))
+    const end = leg.path.at(-1)
+    if (!end) throw Error('百度没有返回步行路线')
+    legs.push(leg); stops.push(end); snaps.push(meters(to, end))
+    if (snaps.at(-1) > 70 && i < points.length - 2) return {legs, stops, snaps, rejected: true}
+  }
+  return {legs, stops, snaps}
 }
 
 // 返回 null 表示不适合步行测试；数值越小越合适。
 export function loopScore(plan) {
+  if (plan.rejected) return null
   const total = plan.legs.reduce((sum, leg) => sum + leg.meters, 0)
   const snaps = plan.snaps.slice(1, -1)
   if (snaps.some(d => d > 70) || plan.legs.some(leg => leg.meters < 80 || leg.path.length < 2)) return null
@@ -55,28 +83,21 @@ export function loopScore(plan) {
   return Math.abs(total - 750) + snaps.reduce((sum, d) => sum + d, 0)
 }
 
-export async function fetchRoute(points) {
-  const response = await fetch(SERVICE + points.map(p => p.map(v => v.toFixed(6)).join(',')).join(';')
-    + '?overview=false&steps=true&geometries=geojson', {signal: AbortSignal.timeout(12000)})
-  if (!response.ok) throw Error('步行路线服务暂时不可用')
-  return parseRoute(await response.json())
-}
-
-export async function planLoop(origin, {bearing = 0, request = fetchRoute, pause = 1100} = {}) {
+export async function planLoop(origin, {bearing = 0, search, pause = 300}) {
   let best = null
   let failure = null
+  let failures = 0
   const tries = [[0, 95], [120, 95], [240, 95], [60, 130], [180, 130], [300, 65]]
   for (const [i, [turn, radius]] of tries.entries()) {
-    // 公共服务要求每秒不超过一次请求
     if (i) await new Promise(resolve => setTimeout(resolve, pause))
     try {
-      const plan = await request([origin, ...loopStops(origin, bearing + turn, radius), origin])
+      const plan = await walkThrough([origin, ...loopStops(origin, bearing + turn, radius), origin], search)
       const score = loopScore(plan)
       if (score !== null && (!best || score < best.score)) best = {score, plan}
       if (best?.score < 400) break
     } catch (error) {
-      if (failure) break
       failure = error
+      if (++failures === 3) break
     }
   }
   if (best) return best.plan
@@ -110,17 +131,10 @@ export function pointAt(path, distance) {
   return path.at(-1)
 }
 
-const TURNS = {
-  left: ['↰', '左转'], right: ['↱', '右转'], 'slight left': ['↖', '靠左走'], 'slight right': ['↗', '靠右走'],
-  'sharp left': ['↰', '向左急转'], 'sharp right': ['↱', '向右急转'], uturn: ['↶', '掉头']
-}
+const ARROWS = [[/掉头|向后/, '↶'], [/左前方/, '↖'], [/右前方/, '↗'], [/左/, '↰'], [/右/, '↱']]
 
 export function guide(leg, along) {
-  for (const step of leg.steps) {
-    if (step.at <= along + 4 || step.type === 'depart') continue
-    if (step.type === 'arrive') break
-    const turn = TURNS[step.modifier]
-    if (turn) return {arrow: turn[0], text: turn[1] + (step.name ? '进入' + step.name : ''), meters: step.at - along}
-  }
-  return {arrow: '↑', text: '到达本站', meters: Math.max(0, leg.meters - along)}
+  const step = leg.steps.find(s => s.at > along + 4)
+  if (!step) return {arrow: '↑', text: '到达本站', meters: Math.max(0, leg.meters - along)}
+  return {arrow: ARROWS.find(([pattern]) => pattern.test(step.text))?.[1] || '↑', text: step.text, meters: step.at - along}
 }
