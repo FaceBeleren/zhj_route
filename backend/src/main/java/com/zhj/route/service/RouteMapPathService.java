@@ -182,8 +182,18 @@ public class RouteMapPathService {
     public Map<String, Object> preview(Map<String, Object> request) {
         RoutePoint from = previewPoint(request, "from");
         RoutePoint to = previewPoint(request, "to");
-        ResolvedPath resolvedPath = resolve(from, to);
+        boolean geometry = Boolean.TRUE.equals(request.get("includePath"));
+        ResolvedPath resolvedPath;
+        if (geometry) {
+            // 司机端演示只读取 OD；补查百度不写回业务缓存。
+            resolvedPath = cachedPath(from, to);
+            if (resolvedPath == null) resolvedPath = onlinePath(from, to, false);
+            if (resolvedPath == null) resolvedPath = directPath(from, to);
+        } else {
+            resolvedPath = resolve(from, to);
+        }
         Map<String, Object> result = new HashMap<String, Object>();
+        if (geometry) result.put("path", resolvedPath.getPath());
         result.put("fromFacilityId", from.getFacilityId());
         result.put("toFacilityId", to.getFacilityId());
         result.put("pathSource", resolvedPath.getSource());
@@ -330,6 +340,10 @@ public class RouteMapPathService {
     }
 
     private ResolvedPath onlinePath(RoutePoint from, RoutePoint to) {
+        return onlinePath(from, to, true);
+    }
+
+    private ResolvedPath onlinePath(RoutePoint from, RoutePoint to, boolean writeCache) {
         if (!onlineRouteEnabled) {
             log.info("Baidu route skipped: disabled, {} -> {}", pointLabel(from), pointLabel(to));
             return null;
@@ -348,7 +362,7 @@ public class RouteMapPathService {
                 log.warn("Baidu route returned no usable path: {} -> {}", pointLabel(from), pointLabel(to));
                 return null;
             }
-            cacheOnlinePath(from, to, response);
+            if (writeCache) cacheOnlinePath(from, to, response);
             return new ResolvedPath(withEndpoints(response.path, from, to), response.distanceMeters, response.durationSeconds, "BAIDU_ONLINE");
         } catch (RuntimeException e) {
             log.warn("Baidu route failed: {} -> {}, {}", pointLabel(from), pointLabel(to), e.getMessage());
