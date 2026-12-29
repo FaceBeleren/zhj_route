@@ -1,3 +1,4 @@
+import {stabilize} from './workStable.js'
 import {windows} from './workRouteOptimize.js'
 import {buildDraft} from './workRouteDraft.js'
 import {makeCalendar,suggestion,validSchedule} from './workSchedule.js'
@@ -7,6 +8,7 @@ export const settings={free:false,limit:false,tons:0,litersPerTon:0,branches:tru
 export function futureDraft(work,stats,options){
  if(options.limit&&(!(options.tons>0)||!(options.litersPerTon>0)||!Number.isFinite(options.tons*options.litersPerTon)))throw Error('请填写核定载重和每吨折算升数')
  if(!(options.threshold>=1&&options.threshold<=100))throw Error('主线到访率须在 1% 到 100% 之间')
+ if(!options.free&&(options.periodicMode||'auto')==='auto'&&((options.extraPercent??1)===''||!(Number(options.extraPercent??1)>=0&&Number(options.extraPercent??1)<=100)))throw Error('请填写 0 到 100 之间的里程增幅上限')
  const extras=options.extra||{}
  const rows=stats.rows.map(r=>{
   if(!extras[r.key]?.some(day=>day>=options.start&&Date.parse(day)-Date.parse(options.start)<30*86400000))return r
@@ -250,7 +252,7 @@ function engine(nodes,matrix,departure,options){
    }
    for(let i=0;i<order.length-1;i++){
     const k=order[i],p=nodes[k]
-    if(!p.collect)continue
+    if(!p.collect||(!options.free&&!movable(k)))continue
     const from=endGroup(order,i)
     for(let j=0;j<order.length-1;j++){
      if(i===j)continue
@@ -379,7 +381,7 @@ export function optimizeFuture(d,matrix,progress=()=>{}){
  const common=dates.map(p=>measure(p,template))
  let branch=null
  if(d.options.branches)for(const [t,g] of groups.entries()){
-  const triggers=slots.filter(s=>s.trip===g.trip&&!s.main&&s.n===1).filter(s=>{
+  const triggers=slots.filter(s=>s.trip===g.trip&&!s.main&&s.kind!=='按需'&&s.n===1).filter(s=>{
    const n=d.samples.filter(a=>a.some(([id,trip])=>id===s.id&&trip===g.trip)).length
    const days=s.days.filter(Boolean).length
    return Math.min(n,d.samples.length-n,days,calendar.length-days)>=5
@@ -419,8 +421,8 @@ export function optimizeFuture(d,matrix,progress=()=>{}){
   const r=detailed.get(p)[variant===2?'b':'a']
   return {...r,day:calendar[i],variant,problems:r.issues}
  }))
- return {version:3,main,alternate:branch?alternate:null,branch,
-  order:main.map(id=>slots.findIndex(s=>s.id===id)),optimized}
+ return stabilize(d,{version:3,main,alternate:branch?alternate:null,branch,
+  order:main.map(id=>slots.findIndex(s=>s.id===id)),optimized},dates,cost,aggregate,progress)
 }
 
 export function applyFuture(stops,d,plan,matrix,start){
@@ -434,7 +436,7 @@ export function applyFuture(stops,d,plan,matrix,start){
  })
  const variant=plan.branch&&nodes.some(p=>p.collect&&p.id===plan.branch.trigger&&p.trip===plan.branch.trip)!==plan.branch.inverted?2:1
  const active=new Set(nodes.filter(p=>p.collect).map(p=>p.id+'@'+p.trip))
- const ids=(variant===2?plan.alternate:plan.main).filter(id=>active.has(id+'@'+d.slots.find(s=>s.id===id).trip))
+ const ids=(variant===2?(plan.stable?.b||plan.alternate):(plan.stable?.a||plan.main)).filter(id=>active.has(id+'@'+d.slots.find(s=>s.id===id).trip))
  const allowed=new Set(d.slots.map(s=>s.id))
  const clock=Math.floor(((start??nodes[0].end)/1000+28800)%86400)
  const e=engine(nodes,matrix,clock,d.options)
