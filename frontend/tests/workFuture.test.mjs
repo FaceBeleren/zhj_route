@@ -33,6 +33,7 @@ test('自动识别与低频任务相关的两种顺序，保留同一批任务�
  const {work,stats,options,matrix}=sample()
  const draft=futureDraft(work,stats,options)
  const plan=optimizeFuture(draft,matrix)
+ assert.ok(!('baseline' in plan)&&!('original' in plan))
  assert.equal(plan.branch.name,'x')
  assert.equal(plan.branch.count,15)
  assert.equal(plan.optimized.issues,0)

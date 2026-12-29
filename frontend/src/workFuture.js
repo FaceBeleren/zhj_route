@@ -270,7 +270,7 @@ function engine(nodes,matrix,departure,options){
   if(order.length!==original.length||new Set(order).size!==original.length)throw Error('任务数量不一致')
   return result
  }
- return {solve,baseline:score(original,true),nodes}
+ return {solve}
 }
 
 function forecast(d,matrix,active){
@@ -414,16 +414,13 @@ export function optimizeFuture(d,matrix,progress=()=>{}){
      sum(dates,p=>cost(detailed.get(p).a)-cost(detailed.get(p).b))<=0)branch=null
   else branch.gain=gain
  }
- function results(original){
-  return aggregate(dates.map((p,i)=>{
-   const variant=!original&&branch&&p.active.some(k=>slots[k].id===branch.trigger)!==branch.inverted?2:1
-   const r=original?p.engine.baseline:detailed.get(p)[variant===2?'b':'a']
-   return {...r,day:calendar[i],variant,problems:r.issues}
-  }))
- }
- const original=slots.map((_,i)=>i)
- return {version:3,main,alternate:branch?alternate:null,branch,original,
-  order:main.map(id=>slots.findIndex(s=>s.id===id)),baseline:results(true),optimized:results(false)}
+ const optimized=aggregate(dates.map((p,i)=>{
+  const variant=branch&&p.active.some(k=>slots[k].id===branch.trigger)!==branch.inverted?2:1
+  const r=detailed.get(p)[variant===2?'b':'a']
+  return {...r,day:calendar[i],variant,problems:r.issues}
+ }))
+ return {version:3,main,alternate:branch?alternate:null,branch,
+  order:main.map(id=>slots.findIndex(s=>s.id===id)),optimized}
 }
 
 export function applyFuture(stops,d,plan,matrix,start){

@@ -86,11 +86,11 @@
   <p v-if="error" class="warn" role="alert">{{error}}</p>
   <p v-if="saved&&!plan" class="warn">作业数据或参数已变更，请重新计算。上次结果仍随原方案保留。</p>
   <template v-if="plan&&!actual">
-   <section v-if="plan.version===3&&!original" class="guide">
+   <section v-if="plan.version===3" class="guide">
     <header><strong>司机走法 · {{!mainCount?'按日动态安排':plan.branch?'2 种':'1 种'}} · {{options.free?'可跨趟调度':'固定分趟'}}</strong>
      <button v-if="mainCount" @click="guideCsv" :disabled="!!plan.optimized.issues">导出司机路线说明</button>
     </header>
-    <p v-if="plan.branch">第 {{plan.branch.trip}} 趟{{plan.branch.inverted?"不收":"收"}}「{{plan.branch.name}}」时走 B，其他日期走 A。预计 {{plan.branch.count}} 天走 B，较只走 A 少 {{km(plan.branch.gain)}} km。</p>
+    <p v-if="plan.branch">第 {{plan.branch.trip}} 趟{{plan.branch.inverted?"不收":"收"}}「{{plan.branch.name}}」时走 B，其他日期走 A。预计 {{plan.branch.count}} 天走 B。</p>
     <p v-else>{{options.branches?'未找到值得单独保留的分支。':'已关闭分支筛选。'}}{{!mainCount?'缺少稳定的高频点，按当天任务动态排路。':'沿用同一主线，按当天任务增减站点。'}}</p>
     <div v-for="g in guides" :key="g.trip" class="guideRow">
      <b>第 {{g.trip}} 趟</b>
@@ -100,18 +100,15 @@
    </section>
    <p v-if="plan.version!==3" class="warn">当前为已保存的旧版结果，重新生成后使用主线与分支规划。</p>
    <div class="metrics">
-    <div>{{period}}经验顺序<b>{{km(beforeTotal)}} km</b></div>
-    <div>{{period}}优化顺序<b>{{km(afterTotal)}} km</b></div>
-    <div>{{diff>=0?'减少':'增加'}}{{options.road?'道路':'直线'}}里程<b>{{km(Math.abs(diff))}} km</b></div>
-    <div>{{period}}等待（分）<b>{{waiting(before,plan.baseline)}} → {{waiting(after,plan.optimized)}}</b></div>
-    <div>约束冲突（次）<b>{{before?.problems??plan.baseline.issues}} → {{after?.problems??plan.optimized.issues}}</b></div>
+    <div>{{period}}预计里程 · {{options.road?'百度道路':'直线试排'}}<b>{{km(day?.meters??result.distance)}} km</b></div>
+    <div>{{period}}预计等待<b>{{waiting(day,result)}} 分钟</b></div>
+    <div>{{period}}约束冲突<b>{{day?.problems??result.issues}} 次</b></div>
    </div>
-   <p><span v-if="plan.version">优先满足约束，再综合比较里程、行驶时间与等待时间。</span>两套顺序按相同的未来 30 天任务测算，经验顺序取历史常见趟次和趟内相对位置中位数。未计入加油、清洗等临时停靠。{{options.limit?"已按桶容估算载重。":"未校验载重。"}}</p>
+   <p>按推荐路线和计划任务估算，未计入加油、清洗等临时停靠。{{options.limit?"已按桶容估算载重。":"未校验载重。"}}节省里程请查看历史回测。</p>
    <p v-if="plan.optimized.issues" class="warn">仍有冲突，仅供复核。选择标有 ⚠ 的日期查看原因。</p>
   </template>
   <div class="tools">
-   <button :disabled="!plan" :class="{active:!actual&&original}" @click="actual=false;original=true">规划前 · 经验模板</button>
-   <button :disabled="!plan" :class="{active:!actual&&!original}" @click="actual=false;original=false">推荐路线</button>
+   <button v-if="plan&&actual" @click="actual=false">返回推荐路线</button>
    <template v-if="plan&&!actual">
     <button v-if="day" @click="download(true)" :disabled="!!day.problems">导出当天执行单</button>
     <button @click="download(false)">导出 30 天顺序 CSV</button>
@@ -144,7 +141,7 @@
      <p>同日百度道路对比 · {{totals.unmatched}} 次计划外收运已按当天任务插入。<span v-if="conflicts" class="warn">{{conflicts}} 天存在约束冲突，里程仅供复核。</span></p>
      <p v-if="conflicts&&clean.length">两套方案均无冲突的 {{clean.length}} 天 · 司机 {{cleanKm('actual')}} · 逐日优化 {{cleanKm('daily')}} · 推荐路线 {{cleanKm('optimized')}}</p>
     </template>
-    <p v-else-if="totals.roadDays">经验顺序 · 百度 {{distance(totals.experience)}} · {{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
+    <p v-else-if="totals.roadDays">{{totals.unmatched||0}} 次收运未匹配同趟模板，保留原位。</p>
     <details><summary>查看回测口径{{totals.notes.length?'及里程说明（'+totals.notes.length+' 天）':''}}</summary>
      <p>{{circuitRule}}{{gpsRule}}道路按库内坐标计算，两组对比均要求 GPS 和道路里程同时有效。对比 GPS 的差额还包含实际选路、定位及补算差异。</p>
      <p v-if="plan.version===3">逐日优化固定历史分趟。推荐路线保留实际任务、场站和辅助停靠，按所选分趟方式回放。{{options.free?"两者差距包含跨趟调整。":""}}同一批历史数据参与主线提炼，回测仅供参考。保存作业方案可保留回测。</p>
@@ -161,11 +158,11 @@
     <p>按百度道路比较，优化后少走 {{totals.shorter}} 天，多走 {{totals.longer}} 天。点击日期查看当天路线。单位为公里。</p>
     <div class="daily-compare">
      <table>
-      <thead><tr><th>作业日</th><th>GPS 里程</th><th>司机顺序</th><th>{{plan.version===3?"逐日优化":"经验顺序"}}</th><th>推荐路线</th><th>对比司机顺序</th><th>对比 GPS</th><th>说明</th></tr></thead>
+      <thead><tr><th>作业日</th><th>GPS 里程</th><th>司机顺序</th><th v-if="plan.version===3">逐日优化</th><th>推荐路线</th><th>对比司机顺序</th><th>对比 GPS</th><th>说明</th></tr></thead>
       <tbody><tr v-for="d in included" :key="d.day">
        <td><button @click="historyDate=d.day">{{d.day}}</button></td>
        <td><strong>{{kmCell(d.gps)}}</strong></td><td>{{kmCell(d.actual)}}</td>
-       <td>{{kmCell(d.daily??d.experience)}}</td><td>{{kmCell(d.optimized)}}</td>
+       <td v-if="plan.version===3">{{kmCell(d.daily)}}</td><td>{{kmCell(d.optimized)}}</td>
        <td :class="{better:d.optimized<d.actual,warn:d.optimized>d.actual}">{{mileageChange(d.actual,d.optimized)}}</td>
        <td :class="{better:d.optimized<d.gps,warn:d.optimized>d.gps}">{{mileageChange(d.gps,d.optimized)}}</td>
        <td>{{[d.variant===2?"走法 B":"",d.dailyIssues?"逐日有冲突":"",d.issues?"推荐有冲突":"",d.note,d.roadNote].filter(Boolean).join(' · ')}}</td>
@@ -211,15 +208,15 @@
   <template v-else-if="plan">
    <div class="days">
     <button :class="{active:!day}" @click="date=''">主线概览</button>
-    <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{!original&&plan.branch?(d.variant===2?' B':' A'):''}}{{d.problems?' ⚠':''}}</button>
+    <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{plan.branch?(d.variant===2?' B':' A'):''}}{{d.problems?' ⚠':''}}</button>
    </div>
    <div v-if="day" class="daily">
-    <strong>{{day.day}} · {{day.stops.filter(x=>x.index<draft.slots.length).length}} 次收运 · 经验 {{km(before.meters)}} km → 优化 {{km(after.meters)}} km</strong>
-    <span v-if="day.stops.length">当日等待 {{Math.ceil(day.stops.reduce((n,x)=>n+(x.waiting||0),0)/60)}} 分 · 预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
+    <strong>{{day.day}} · {{day.stops.filter(x=>x.index<draft.slots.length).length}} 次收运</strong>
+    <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
     <span v-else>当天无收运任务</span>
    </div>
    <p>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
-   <article v-for="(trip,index) in (original||day||plan.version!==3?trips:[])" :key="trip.number">
+   <article v-for="(trip,index) in (day||plan.version!==3?trips:[])" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
      <span>{{trip.enabled.length}} 个任务 <template v-if="day">· 桶容量合计 {{trip.liters.toLocaleString()}} L{{options.limit?" · 约 "+(trip.liters/options.litersPerTon).toFixed(2)+" 吨":""}}{{trip.missing?'（部分未配置）':''}}</template>{{day&&trip.end?' · '+clock(trip.end.arrival)+' 卸料':''}}</span>
     </header>
@@ -234,9 +231,9 @@
    </article>
    <p v-if="!day">选择日期查看插入后的完整执行路线、地图和各趟桶容。</p>
    <p>末趟卸料后返回 {{draft.base.name}}。</p>
-   <WorkRoadMap v-if="day?.stops.length && options.road" :key="date+'-'+original+'-'+renderVersion"
+   <WorkRoadMap v-if="day?.stops.length && options.road" :key="date+'-'+renderVersion"
     :markers="markers" :stops="day.stops" :api="api" :selected="selected" @select="selected=$event"
-    :label="original?'经验顺序':'优化顺序'"/>
+    label="推荐路线"/>
    <div v-else-if="day?.stops.length">
     <p>按当天访问顺序连线示意，线段不代表实际道路。{{selectedName}}</p>
     <ParkingMap sequence :groups="markers" :selected="selected" :links="links" @select="selected=$event" @clear-selection="selected=''"/>
@@ -350,7 +347,7 @@ async function runTest(){
  }catch(e){if(testRequest===request)testMessage.value=e.message}
  finally{if(testRequest===request)testing.value=false}
 }
-const running=ref(false),progress=ref(''),error=ref(''),original=ref(false),date=ref(''),selected=ref('')
+const running=ref(false),progress=ref(''),error=ref(''),date=ref(''),selected=ref('')
 const extraDate=ref(''),search=ref('')
 const extraDay=computed(()=>extraDate.value||options.value.start)
 const scheduled=computed(()=>previewTasks(props.stats.rows,options.value.start,options.value.minDays))
@@ -438,7 +435,7 @@ async function generate(){
    if(data.error)error.value=data.error
    else if(signature.value===input){
     emit('save-plan',{signature:input,options:snapshot.options,result:data.result})
-    renderVersion.value++;actual.value=false;original.value=false;date.value=''
+    renderVersion.value++;actual.value=false;date.value=''
    }
    stop()
   }
@@ -450,18 +447,13 @@ const km=m=>(m/1000).toFixed(2)
 const clock=t=>(t>=86400?'次日 ':'')+new Date(t*1000).toISOString().slice(11,16)
 const period=computed(()=>day.value?'当日':'30 天')
 const waiting=(d,total)=>Math.round((d?d.stops.reduce((n,x)=>n+(x.waiting||0),0):total.wait)/60)
-const beforeTotal=computed(()=>before.value?.meters??plan.value.baseline.distance)
-const afterTotal=computed(()=>after.value?.meters??plan.value.optimized.distance)
-const diff=computed(()=>beforeTotal.value-afterTotal.value)
-const result=computed(()=>original.value?plan.value.baseline:plan.value.optimized)
+const result=computed(()=>plan.value.optimized)
 const day=computed(()=>result.value.days.find(d=>d.day===date.value))
-const before=computed(()=>plan.value.baseline.days.find(d=>d.day===date.value))
-const after=computed(()=>plan.value.optimized.days.find(d=>d.day===date.value))
 const nodes=computed(()=>[...draft.value.slots,draft.value.base,draft.value.dump])
 const trips=computed(()=>{
  const groups=new Map()
  const order=day.value?day.value.stops.filter(x=>x.index<draft.value.slots.length).map(x=>x.index):
-  original.value?plan.value.original:plan.value.order
+  plan.value.order
  order.forEach((k,i)=>{
   const s=nodes.value[k],position=day.value?.stops.findIndex(x=>x.index===k)
   const stop=day.value?.stops[position]
@@ -475,7 +467,7 @@ const trips=computed(()=>{
   return {number,items,enabled,end,liters:enabled.reduce((sum,t)=>sum+(t.s.volume||0),0),missing:enabled.some(t=>!t.s.volume)}
  })
 })
-watch([date,original,actual,historyDate,historyCar],()=>{selected.value=''})
+watch([date,actual,historyDate,historyCar],()=>{selected.value=''})
 const markers=computed(()=>[draft.value.base,...day.value.stops.map(s=>nodes.value[s.index])].map((p,i)=>({
  ...p,title:p.name,id:String(i),color:p.daily===undefined?'#c65b06':(p.main??p.daily)?'#195fb8':'#008568'
 })))
@@ -507,7 +499,7 @@ function guideCsv(){
 function download(one){
  const rows=[['日期','口径','距离依据','趟次','当日顺序','位置','预计开始作业','累计公里','提示']]
  for(const d of one?[day.value]:result.value.days){
-  const head=[d.day,original.value?'经验':d.variant===2?'推荐 B':'推荐 A',options.value.road?'百度道路':'直线试排']
+  const head=[d.day,d.variant===2?'推荐 B':'推荐 A',options.value.road?'百度道路':'直线试排']
   if(!d.stops.length){rows.push([...head,'','','无任务']);continue}
   rows.push([...head,1,0,draft.value.base.name,options.value.departure,0])
   d.stops.forEach((x,i)=>rows.push([...head,x.trip,i+1,nodes.value[x.index].name,clock(x.arrival),km(x.meters),x.alerts?.join('、')||'']))
