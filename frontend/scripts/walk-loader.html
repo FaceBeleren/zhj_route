@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>附近步行测试</title>
+<body style="font:17px system-ui;padding:28px">
+<h2>附近步行测试</h2>
+<p id="message">正在打开测试页…</p>
+<script>
+// 等外层页面完成解析，再替换整份文档，避免加载提示残留。
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const hash = location.hash.slice(1)
+    const id = hash || sessionStorage.getItem('walk-id')
+    if (!id || !/^[a-f0-9]{64}$/.test(id)) throw Error('访问码无效')
+    const bytes = Uint8Array.from(atob('__WALK_PAYLOAD__'), s => s.charCodeAt(0))
+    const raw = Uint8Array.from(id.match(/../g), s => parseInt(s, 16))
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
+    const page = await crypto.subtle.decrypt({name:'AES-GCM', iv:bytes.slice(0,12)}, key, bytes.slice(12))
+    try {
+      sessionStorage.setItem('walk-id', id)
+      if (!hash) history.replaceState(null, '', location.pathname + '#' + id)
+    } catch {}
+    document.open()
+    document.write(new TextDecoder().decode(page))
+    document.close()
+  } catch {
+    document.getElementById('message').textContent = '链接缺少有效访问码。请回到扫码打开的页面，点「复制完整链接到 Safari」，再到 Safari 地址栏粘贴并打开。'
+  }
+}, {once:true})
+</script>
+</body>
+</html>
