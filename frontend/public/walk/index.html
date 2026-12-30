@@ -61,6 +61,10 @@ legend{font-size:15px;font-weight:600;margin-bottom:7px}
 .summary div{display:flex;flex-direction:column;background:#f2f7fb;padding:8px 12px;border-radius:10px}
 #view[hidden]+section{padding-top:calc(24px + env(safe-area-inset-top))}
 @media(max-height:720px){#confirm{width:120px;height:120px;top:59%}#report,#follow{bottom:22px}fieldset{margin:10px 0}}
+#compass{position:absolute;top:calc(122px + env(safe-area-inset-top));left:12px;z-index:1000;background:white;border-radius:12px;color:#1257b7;min-height:44px;padding:0 13px;font-size:14px;box-shadow:0 2px 9px #23375124}
+.me svg{display:none}
+#map.directed .me{background:transparent;border:none;box-shadow:none}
+#map.directed .me svg{display:block;position:absolute;left:-11px;top:-11px;filter:drop-shadow(0 2px 3px #123a6970);transform:rotate(var(--heading));transition:transform .14s linear}
 </style>
 </head>
 <body>
@@ -68,7 +72,7 @@ legend{font-size:15px;font-weight:600;margin-bottom:7px}
   <div id="view" hidden>
     <div id="map" aria-label="步行测试地图"></div>
     <header id="guide" class="row" hidden><span id="arrow"></span><div class="grow"><div id="turn"></div><div id="sub"></div></div></header>
-    <div id="fix" hidden></div>
+    <div id="fix" hidden></div><button id="compass" hidden>开启指南针</button>
     <div id="hint" role="status" hidden></div>
     <button id="report" hidden>＋ 上报停车点</button>
     <button id="follow" hidden>回到我的位置</button>

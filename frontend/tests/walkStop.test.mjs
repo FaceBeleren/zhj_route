@@ -66,3 +66,34 @@ test('停车点锁定打开上报时的位置，手动确认仅在有效范围�
   assert.equal(run('records[0].kind'),'manual')
   assert.equal(run('phase'),'done')
 })
+
+test('指南针处理苹果读数、屏幕转向和绝对角，排除不可靠角度', () => {
+  const {run}=page()
+  assert.equal(run('readCompass({webkitCompassHeading:0,webkitCompassAccuracy:5},0)'),0)
+  assert.equal(run('readCompass({webkitCompassHeading:280},90)'),10)
+  assert.equal(run('readCompass({webkitCompassHeading:120,webkitCompassAccuracy:-1},0)'),null)
+  assert.equal(run('readCompass({alpha:270,absolute:true},0)'),90)
+  assert.equal(run('readCompass({alpha:270,absolute:false},0)'),null)
+})
+
+test('拒绝授权仍可导航，指南针过北走短弧，失效后回退到移动方向或蓝点', async () => {
+  const {run}=page()
+  run(`window.DeviceOrientationEvent={requestPermission:async()=>'denied'}
+    window.addEventListener=()=>{}
+    $('map').classList={toggle(){}}
+    phase='moving'
+    fix={accuracy:5,speed:1.2,heading:90,time:Date.now()}`)
+  await run("$('compass').onclick()")
+  assert.equal(run('rotation'),90)
+  assert.equal(run('compassOn'),false)
+  run("window.DeviceOrientationEvent.requestPermission=async()=>'granted'")
+  await run("$('compass').onclick()")
+  run('orientation({webkitCompassHeading:359});orientation({webkitCompassHeading:1})')
+  assert.equal(run('rotation'),1)
+  run('compassAt-=4000;updateHeading()')
+  assert.equal(run('rotation'),90)
+  run('fix.speed=0;updateHeading()')
+  assert.equal(run('rotation'),null)
+  run('stopWatch()')
+  assert.equal(run('compassOn'),false)
+})

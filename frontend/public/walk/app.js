@@ -116,7 +116,7 @@ function drawMe() {
     circle = new BMap.Circle(p, fix.accuracy, {strokeColor: '#1266f5', strokeWeight: 1, strokeOpacity: .5, fillColor: '#1266f5', fillOpacity: .08})
     trail = new BMap.Polyline([], {strokeColor: '#7a4be0', strokeWeight: 3, strokeOpacity: .65})
     map.addOverlay(circle); map.addOverlay(trail)
-    me = badge('<div class="me"></div>', 22, fix.at, 900)
+    me = badge('<div class="me" style="position:relative"><svg width="44" height="44" viewBox="0 0 44 44"><path fill="#1266f5" stroke="white" stroke-width="3" stroke-linejoin="round" d="M22 3L38 39L22 32L6 39Z"/></svg></div>', 22, fix.at, 900)
   }
   me.setPosition(p)
   circle.setCenter(p); circle.setRadius(fix.accuracy)
@@ -134,11 +134,11 @@ function overview() {
 // ---------- 定位 ----------
 function geoError(error) {
   if (!window.isSecureContext) return '当前地址不是 HTTPS，手机浏览器不允许定位'
-  if (error?.code === 1) return '定位被拒绝。请到 设置 → 隐私与安全性 → 定位服务 → Safari 网站，选“使用期间”并打开“精确位置”，再刷新本页'
+  if (error?.code === 1) return '定位被拒绝。请在设置 → 隐私与安全性 → 定位服务中找到 Chrome 或 Safari 浏览器网站，允许使用期间定位并开启精确位置，刷新后允许本站定位'
   if (error?.code === 3) return '定位超时。请走到窗边或室外再试'
   return '暂时拿不到定位，请检查手机定位服务'
 }
-const toFix = ({coords: c, timestamp}) => ({at: toBaidu([c.longitude, c.latitude]), gps: [c.longitude, c.latitude], accuracy: c.accuracy, speed: c.speed >= 0 ? c.speed : null, time: Math.min(timestamp, Date.now())})
+const toFix = ({coords: c, timestamp}) => ({heading:c.heading, at: toBaidu([c.longitude, c.latitude]), gps: [c.longitude, c.latitude], accuracy: c.accuracy, speed: c.speed >= 0 ? c.speed : null, time: Math.min(timestamp, Date.now())})
 const options = {enableHighAccuracy: true, timeout: 15000, maximumAge: 0}
 function currentPosition() {
   return new Promise((resolve, reject) => {
@@ -146,9 +146,76 @@ function currentPosition() {
     navigator.geolocation.getCurrentPosition(p => resolve(toFix(p)), e => reject(Error(geoError(e))), options)
   })
 }
+// 地图保持北朝上。相对旋转角没有北向基准，不能当作指南针。
+let compassOn = false, compassBusy = false, compassAt = 0, compassDeg = null, rotation = null
+function readCompass(e, screenAngle) {
+  const {webkitCompassHeading:h, webkitCompassAccuracy:a} = e
+  if (Number.isFinite(h) && h>=0 && h<=360) {
+    if (Number.isFinite(a) && (a<0 || a>45)) return null
+    return (h + screenAngle + 360) % 360
+  }
+  return e.absolute && Number.isFinite(e.alpha) ? (720 - e.alpha + screenAngle) % 360 : null
+}
+function orientation(e) {
+  if (!compassOn || document.hidden) return
+  const value = readCompass(e, window.screen?.orientation?.angle ?? window.orientation ?? 0)
+  if (value === null) return
+  compassAt = Date.now()
+  compassDeg = value
+  updateHeading()
+}
+function listenCompass(active) {
+  compassDeg = null
+  for (const event of ['deviceorientationabsolute','deviceorientation']) {
+    if (active && compassOn) window.addEventListener(event,orientation)
+    else window.removeEventListener?.(event,orientation)
+  }
+}
+function updateHeading() {
+  const button = $('compass'), layer = $('map')
+  const running = ['moving','arrived'].includes(phase)
+  button.hidden = !running || simulated
+  if (!layer.classList) return
+  const now = Date.now()
+  const compass = compassOn && compassDeg !== null && now-compassAt < 3000
+  const course = usable(fix,settings.radius) && now-fix.time < 5000 && fix.speed >= 0.8 &&
+    Number.isFinite(fix.heading) && fix.heading >= 0 && fix.heading < 360
+  const deg = running && usable(fix,settings.radius) ? (compass ? compassDeg : course ? fix.heading : null) : null
+  layer.classList.toggle('directed',deg !== null)
+  if (deg === null) rotation = null
+  else {
+    // 跨过正北时沿最短方向旋转。
+    rotation = rotation === null ? deg : rotation + ((deg - rotation % 360 + 540) % 360 - 180)
+    layer.style.setProperty('--heading',rotation+'deg')
+  }
+  const dir = deg === null ? '' : ['北','东北','东','东南','南','西南','西','西北'][Math.round(deg/45)%8]
+  const label = compassBusy ? '等待授权…' : compass && dir ? '手机朝'+dir+' · 关闭指南针' :
+    (dir ? '行进向'+dir+' · ' : '') + (compassOn ? '指南针无读数 · 关闭' : '开启指南针')
+  if (button.textContent !== label) button.textContent = label
+}
+$('compass').onclick = async () => {
+  if (compassBusy) return
+  if (compassOn) { compassOn = false; listenCompass(false); updateHeading(); return }
+  const sensor = window.DeviceOrientationEvent
+  if (!sensor) return hint('当前浏览器不支持指南针，移动时可使用定位方向')
+  const run = listener
+  compassBusy = true
+  updateHeading()
+  try {
+    const granted = !sensor.requestPermission || await sensor.requestPermission(true) === 'granted'
+    if (run !== listener) return
+    if (!granted) return hint('未授权指南针，仍可继续导航')
+    compassOn = true
+    listenCompass(true)
+    hint('保持手机平放，箭头指向屏幕上沿的方向')
+  } catch { hint('无法启用指南针，仍可继续导航') }
+  finally { compassBusy = false; updateHeading() }
+}
+
 function startWatch() {
-  stopWatch()
+  stopWatch(true)
   if (simulated) return
+  listenCompass(true)
   const run = listener
   watchId = navigator.geolocation.watchPosition(p => { if (run === listener) onFix(toFix(p)) }, e => {
     if (run !== listener || (e.code === 3 && usable(fix, settings.radius))) return
@@ -156,8 +223,10 @@ function startWatch() {
     hint(geoError(e))
   }, options)
 }
-function stopWatch() {
+function stopWatch(keepCompass = false) {
   listener++
+  listenCompass(false)
+  if (!keepCompass) compassOn = false
   if (watchId !== null) navigator.geolocation.clearWatch(watchId)
   watchId = null
 }
@@ -326,6 +395,7 @@ function summary(walked) {
 }
 function render(message = '', error = '') {
   const running = phase === 'moving' || phase === 'arrived'
+  updateHeading()
   $('guide').hidden = $('fix').hidden = $('report').hidden = !running
   $('follow').hidden = !running || following
   $('confirm').hidden = phase !== 'arrived'
@@ -341,6 +411,7 @@ function render(message = '', error = '') {
       ${old?.route && ['moving', 'ready'].includes(old.phase) ? '<button class="secondary" id="resume">继续上次的路线</button>' : ''}
       ${controls()}
       <button class="primary" id="locate">用手机定位生成路线</button>
+      ${window.location?.hash.length===65 ? '<button class="secondary" id="safariCopy" style="margin-top:10px">复制完整链接到 Safari</button>' : ''}
       <button class="secondary" id="sim" style="margin-top:10px">不出门，先看模拟 · 10 倍速</button>
       <p>手机定位会将坐标发给百度地图查询步行路线。模拟使用固定地点。轨迹和停靠记录只保存在本机。</p>`
     panel.onchange = e => {
@@ -371,6 +442,10 @@ function render(message = '', error = '') {
       <button class="primary" id="list">查看停靠记录</button><button class="secondary" id="quit" style="margin-top:10px">重新开始</button>`
   }
   bind({
+    safariCopy: async () => {
+      try { await navigator.clipboard.writeText(location.href); $('safariCopy').textContent = '已复制，粘贴到 Safari 地址栏打开' }
+      catch { prompt('请复制完整链接，勿转发',location.href) }
+    },
     locate: () => generate(false), sim: () => generate(true), cancel: reset, resume, go: begin,
     another: () => { bearing += 47; generate(simulated) },
     list: showList, all: () => { following = false; $('follow').hidden = false; overview() },
@@ -389,6 +464,7 @@ function stopList() {
   return route.stops.map((s, i) => `<div class="stop"><span class="num ${i < idx ? 'done' : i === idx && phase !== 'ready' ? 'now' : ''}">${i < idx ? '✓' : i + 1}</span><div class="grow">${esc(s.name)}</div><small>${i < idx ? '已完成' : fmt(route.legs[i].meters)}</small></div>`).join('')
 }
 function updateLive() {
+  updateHeading()
   if (!['moving', 'arrived'].includes(phase)) return
   const age = fix ? Date.now() - fix.time : Infinity
   const bad = !usable(fix, settings.radius)
@@ -484,7 +560,9 @@ function simulate() {
   if (phase === 'arrived') { fix.time = Date.now(); return }
   const leg = route.legs[idx]
   simDistance = Math.min(leg.meters, simDistance + 1.3 * 10 * .25)
-  onFix({at: pointAt(leg.path, simDistance), accuracy: 5, time: Date.now(), speed: simDistance >= leg.meters ? 0 : 1.3})
+  const at = pointAt(leg.path,simDistance), next = pointAt(leg.path,simDistance+5)
+  const heading = (360 + Math.atan2((next[0]-at[0])*Math.cos(at[1]*Math.PI/180), next[1]-at[1])*180/Math.PI)%360
+  onFix({at, heading, accuracy: 5, time: Date.now(), speed: simDistance >= leg.meters ? 0 : 1.3})
 }
 
 // 站着不动时 iOS 可能不再推送位置，主动补一次。
@@ -499,7 +577,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (!['moving', 'arrived'].includes(phase)) return
   if (document.hidden) {
-    stopWatch(); stop = null
+    stopWatch(true); stop = null
     if (!simulated) invalidate()
     else if (phase === 'arrived') { phase = 'moving'; render() }
     return
