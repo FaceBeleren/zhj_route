@@ -275,7 +275,7 @@ function engine(nodes,matrix,departure,options){
  return {solve}
 }
 
-function forecast(d,matrix,active){
+export function forecast(d,matrix,active){
  const nodes=[{...d.base,index:d.slots.length,service:0}]
  const trips=[...new Set(active.map(i=>d.slots[i].trip))]
  for(const trip of trips){

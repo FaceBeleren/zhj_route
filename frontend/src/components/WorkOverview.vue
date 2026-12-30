@@ -14,11 +14,13 @@
     <span>{{data.moved.length}} 个位置调序</span>
    </button>
   </div>
-  <p>里程取 30 天实际排程，含当天插入的点{{data.idle?'，不含 '+data.idle+' 个无任务日':''}}。只连接计划中实际相邻的两站。分支天数仅适用于当前走法，选日期可看完整路线。</p>
+  <p>里程取 30 天实际排程，含当天插入的点{{data.idle?'，不含 '+data.idle+' 个无任务日':''}}。基础主线展示常走顺序，周期和按需路线按执行日连接。分支天数仅适用于当前走法，选日期可看完整路线。</p>
   <div class="switches">
-   <label><input type="checkbox" v-model="layersOn.inserted"> 周期与按需（{{data.inserted.length}}）</label>
-   <label><input type="checkbox" v-model="layersOn.missing"> 未纳入位置（{{data.missing.length}}）</label>
-   <label><input type="checkbox" v-model="layersOn.loose"> 未归属停车（{{data.loose.length}}）</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.base"> 基础主线</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.periodic"> 周期路线</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.low" @change="layersOn.low&&(layersOn.missing=true)"> 低频与按需</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.missing"> 未纳入位置（{{data.missing.length}}）</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.loose"> 未归属停车（{{data.loose.length}}）</label>
    <label><input type="checkbox" v-model="tags"> 显示频次标签</label>
    <button @click="focus=area()">看收运区</button>
    <button @click="focus=[...area(),draft.base,draft.dump]">看全程</button>
@@ -26,15 +28,60 @@
    <button v-if="loading" @click="stop">停止</button>
    <button v-else-if="road&&straight" @click="load">重试缺少的道路</button>
   </div>
+  <div class="link-panel">
+   <div class="switches">
+    <strong>点位联动</strong>
+    <select aria-label="添加联动点位" value="" @change="toggle($event.target.value);$event.target.value=''">
+     <option value="">点地图或选择收运点</option>
+     <option v-for="p in choices" :key="p.id" :value="p.id" :disabled="ids.includes(p.id)">{{p.name}}{{p.n>1?' · 第'+p.n+'次':''}} · {{p.kind}}</option>
+    </select>
+    <button v-for="p in chosen" :key="p.id" class="chip" @click="toggle(p.id)">{{p.name}}{{p.n>1?' · 第'+p.n+'次':''}} ×</button>
+    <button v-if="ids.length" @click="clear">清除选择</button>
+   </div>
+   <template v-if="ids.length">
+    <div class="switches" role="status">
+     <strong v-if="link.matches.length">共同收运 {{link.matches.length}} 天 · 全日均 {{(link.mean/1000).toFixed(2)}} km</strong>
+     <strong v-else class="warn">当前走法没有全部选中点同日收运的安排</strong>
+     <button v-if="view!=='AB'&&plan.branch" @click="mode='AB'">查两种走法</button>
+     <button v-for="d in link.matches" :key="d.day" @click="emit('date',d.day)">{{d.day.slice(5)}}</button>
+    </div>
+    <div v-if="link.matches.length" class="relations">
+     <details v-for="g in relations" :key="g.id">
+      <summary>{{g.title}} · {{g.items.length}} 站</summary>
+      <div class="list"><button v-for="p in g.items" :key="p.id" @click="toggle(p.id)">{{p.name}}</button></div>
+     </details>
+    </div>
+    <div v-if="example" class="switches">
+     <label>试算基准日 <select v-model="trialDate"><option v-for="d in link.pool" :key="d.day" :value="d.day">{{d.day}} · {{d.variant===2?'B':'A'}}</option></select></label>
+     <template v-if="need.length">
+      <button @click="run" :disabled="busy">{{busy?'计算中…':'试算加收 '+need.length+' 站'}}</button>
+      <small>保留当天顺序，{{road?'按百度道路计算，缺失路段会补算':'按直线试排'}}，不写回方案。</small>
+     </template>
+     <button v-else @click="emit('date',example.day)">查看当天路线</button>
+    </div>
+    <p v-if="failure" class="warn" role="alert">{{failure}}</p>
+    <div v-if="preview" class="simulation">
+     <strong>模拟 {{preview.day}} · 全日 {{(preview.meters/1000).toFixed(3)}} km · {{preview.delta>=0?'增加':'减少'}} {{(Math.abs(preview.delta)/1000).toFixed(3)}} km</strong>
+     <button @click="resetTrial">退出试算</button>
+     <p v-for="p in preview.visits.filter(x=>x.added)" :key="p.id">第 {{p.trip}} 趟　{{p.prev.name}} → <b>{{p.name}}</b> → {{p.next.name}}</p>
+     <p v-if="preview.issues" class="warn">存在 {{preview.issues}} 项冲突，需调整顺序或安排。{{preview.visits.flatMap(p=>p.alerts.map(a=>p.name+' · '+a)).join('，')}}</p>
+     <small v-else>已有站点顺序不变，未发现约束冲突。{{draft.options.limit?'':'未校验载重。'}}</small>
+    </div>
+   </template>
+   <small v-else>点选多个位置查看共同收运日。再点一次取消，点日期查看完整走法。</small>
+   <p v-if="current" role="status"><strong>{{current.facilityName}}</strong>　{{current.note}}</p>
+   <p v-if="layersOn.low&&example&&!preview&&layersOn.missing">灰色虚线为{{example?.day}}的直线插入建议，各点单独估算。未归属、用途待确认的位置不连线。</p>
+  </div>
   <p v-if="straight&&!loading" class="warn">{{road?straight+' 段缺少百度道路，':'当前为直线试排，'}}未获取道路的段用直线虚线示意。</p>
   <RouteMapPanel :original-points="[]" :show-original="false" :show-playback="false" :show-optimized-toggle="false"
    :optimized-points="markers" :route-layers="layers" :focus-legend-on-click="true" selectable-markers
-   :focus-points="focus" changed-point-color="#e11d48" @select-point="p=>selected=String(p.facilityId)"/>
+   :focus-points="focus" changed-point-color="#e11d48" @select-point="p=>toggle(String(p.facilityId))"/>
   <p class="legend">
-   <span>实心为主线，编号为趟次和主线序号</span><template v-if="view!=='AB'"><span class="green">绿色为周期支线</span><span class="orange">橙色为按需支线</span><span>灰色虚线为跳过支线</span></template>
-   <span v-if="view==='AB'"><i class="purple"></i>紫色点为调序，蓝线 A / 橙线 B / 灰线共用</span><span>红色空心：未纳入</span><span>灰色实心：未归属停车</span><span>红色实心：当前选中</span>
+   <span v-if="preview">试算路线 · 虚线为新增站点关联路段</span><span v-else>实心为主线，空心为周期或按需点</span><span v-if="!preview">各趟分色，彩色虚线为周期路线，灰色虚线为低频与按需</span>
+   <span v-if="view==='AB'">蓝线 A / 橙线 B，紫色点为调序</span>
+   <span>灰色空心为未纳入，灰色实心为未归属停车</span><span>红色为选中，浅色为部分同收，灰色为不同收或未排入</span>
   </p>
-  <p v-if="current" role="status"><strong>{{current.facilityName}}</strong>　{{current.note}}</p>
+
 
   <details v-if="branches.length" open class="branch-list">
    <summary>分支与跳过 · {{branches.length}} 个区间</summary>
@@ -81,16 +128,17 @@
 <script setup>
 import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
-import {overview,routeGraph,legKey} from '../workOverview.js'
+import {linkedDays,hint,eligiblePoints,simulate,dayLegs} from '../workLinkedRoutes.js'
+import {overview,overviewLegs,routeGraph,legKey} from '../workOverview.js'
 import {overviewRoads} from '../workRoadCosts.js'
-const emit=defineEmits(['date'])
-const props=defineProps({work:Object,stats:Object,draft:Object,plan:Object,api:Function})
+const emit=defineEmits(['date','link'])
+const props=defineProps({work:Object,stats:Object,draft:Object,plan:Object,api:Function,filters:Object})
 const data=computed(()=>overview(props.work,props.stats,props.draft,props.plan))
 const road=computed(()=>props.draft.options.road)
-const mode=ref('A'),selected=ref('')
+const mode=ref(props.filters?.mode||'A'),selected=ref(props.filters?.ids.at(-1)||'')
 const view=computed(()=>data.value.variants.length>1?mode.value:'A')
-const tags=ref(false)
-const layersOn=reactive({inserted:true,missing:true,loose:false})
+const tags=ref(props.filters?.tags||false)
+const layersOn=reactive({base:true,periodic:false,low:false,missing:true,loose:false,...props.filters?.layers})
 const colors=['#1976d2','#f97316','#109b62','#a26908','#0891b2']
 const grey='#64748b',faded='#b6c2d0',purple='#8b5cf6',site='#c65b06'
 
@@ -101,13 +149,56 @@ function condition(key){
  const b=props.plan.branch
  return b?((key==='B')!==b.inverted?'收':'不收')+'「'+b.name+'」的日期':'所有作业日'
 }
-function show(key){mode.value=key;selected.value=''}
+const available=computed(()=>eligiblePoints(data.value.missing,props.stats.rows))
+const choices=computed(()=>[...props.draft.slots,...available.value])
+const ids=ref(props.filters?.ids||[])
+const chosen=computed(()=>ids.value.map(id=>choices.value.find(p=>p.id===id)).filter(Boolean))
+const link=computed(()=>linkedDays(props.plan.optimized.days,props.draft.slots,view.value,ids.value))
+const relations=computed(()=>[['all','每次同收'],['some','部分同收'],['none','从不同收']].map(([id,title])=>({
+ id,title,items:props.draft.slots.filter(s=>!ids.value.includes(s.id)&&link.value.relation(s.id)===id)
+})))
+const trialDate=ref(props.filters?.day||link.value.example?.day||''),preview=shallowRef(null),failure=ref(''),busy=ref(false)
+const example=computed(()=>link.value.pool.find(d=>d.day===trialDate.value)||link.value.example)
+const need=computed(()=>chosen.value.filter(p=>!link.value.members.get(example.value?.day)?.has(p.id)))
+let controller
+function resetTrial(){
+ controller?.abort();preview.value=null;failure.value='';busy.value=false
+}
+watch(link,()=>{trialDate.value=link.value.example?.day||'';resetTrial()})
+watch(trialDate,resetTrial)
+watch([link,trialDate,layersOn,tags],()=>{
+ emit('link',{mode:mode.value,ids:[...ids.value],day:trialDate.value,layers:{...layersOn},tags:tags.value,
+  dates:ids.value.length?link.value.matches.map(x=>x.day):[]})
+})
+async function run(){
+ resetTrial()
+ const {signal}=controller=new AbortController()
+ busy.value=true
+ try{
+  const result=await simulate(props.draft,example.value,chosen.value,props.api,signal)
+  if(!signal.aborted)preview.value=result
+ }catch(e){if(!signal.aborted)failure.value=e.message}
+ finally{if(!signal.aborted)busy.value=false}
+}
+function clear(){ids.value=[];selected.value='';resetTrial()}
+function show(key){clear();mode.value=key}
+function toggle(id){
+ if(!id)return
+ const p=choices.value.find(s=>s.id===id)
+ if(!p){selected.value=selected.value===id?'':id;return}
+ if(ids.value.includes(id)){
+  ids.value=ids.value.filter(k=>k!==id);selected.value=ids.value.at(-1)||''
+ }else{
+  if(p.kind==='按需'){layersOn.low=true;layersOn.missing=true}
+  if(p.kind==='周期'||p.kind==='主线'&&!p.daily)layersOn.periodic=true
+  ids.value=[...ids.value,id];selected.value=id
+ }
+}
 function pick(id,key){
  if(key)mode.value=key
  if(id.startsWith('missing:'))layersOn.missing=true
- else if(id.startsWith('stop:'))layersOn.loose=true
- else if(data.value.inserted.some(s=>s.id===id))layersOn.inserted=true
- selected.value=id
+ if(id.startsWith('stop:'))layersOn.loose=true
+ toggle(id)
  const target=markers.value.find(m=>m.facilityId===id)
  if(target)focus.value=[target]
 }
@@ -124,77 +215,116 @@ const reasons=computed(()=>{
 })
 
 const graphs=computed(()=>data.value.variants.map((v,i)=>routeGraph(props.plan,props.draft,i+1)))
-const activeGraphs=computed(()=>view.value==='AB'?graphs.value:[graphs.value[view.value==='B'?1:0]])
 const branches=computed(()=>graphs.value.flatMap((g,i)=>{
  const variant=i?'B':'A'
  if(view.value!=='AB'&&view.value!==variant)return []
  return g.groups.map((b,j)=>({...b,variant,key:variant+'-'+j}))
 }))
+const hints=computed(()=>{
+ if(!layersOn.low||!example.value||!layersOn.missing)return []
+ const legs=dayLegs(example.value,props.draft)
+ return available.value.map(p=>hint(p,legs)).filter(Boolean)
+})
+const matching=computed(()=>new Set(link.value.matches.map(d=>d.day)))
+const linked=computed(()=>ids.value.length>0&&matching.value.size>0)
+const tone=(color,ratio)=>ratio===0?'#9aa5b5':ratio===1?color:'#'+color.slice(1).match(/../g).map(x=>Math.round(120+parseInt(x,16)/2).toString(16)).join('')
+const colorFor=(i,trip)=>colors[(view.value==='AB'?i:trip-1)%colors.length]
 const routes=computed(()=>{
+ if(preview.value){
+  const {route,visits}=preview.value
+  return [...new Set(route.map(l=>l.trip))].map(trip=>({
+   key:'trial-'+trip,label:'试算 · 第'+trip+'趟',trip,color:colorFor(0,trip),
+   stops:visits.filter(p=>p.trip===trip),
+   legs:route.filter(l=>l.trip===trip).map(l=>({...l,color:colorFor(0,trip),dashed:need.value.some(p=>p.id===l.from.id||p.id===l.to.id)}))
+  }))
+ }
  const all=[]
  data.value.variants.forEach((v,i)=>{
   if(view.value!=='AB'&&v.key!==view.value)return
-  const graph=graphs.value[i]
+  const graph=graphs.value[i],base=overviewLegs(v,props.draft)
   for(const t of v.trips){
-   const compare=view.value==='AB'
-   let legs=graph.legs.filter(l=>l.trip===t.trip)
-   if(compare){
-    const other=graphs.value[1-i]
-    const keys=new Set(other.legs.filter(l=>l.trip===t.trip).map(l=>legKey(l.from,l.to)))
-    legs=legs.map(l=>({...l,common:keys.has(legKey(l.from,l.to))})).filter(l=>!i||!l.common)
+   const color=colorFor(i,t.trip)
+   const legs=[]
+   if(layersOn.base)for(const l of base.filter(l=>l.trip===t.trip)){
+    legs.push({...l,color:linked.value?faded:color,kind:'base'})
    }
-   if(!layersOn.inserted)legs=legs.filter(l=>!['extra','periodic'].includes(l.kind))
-   const stops=t.stops.filter(s=>graph.visits.has(s.id))
-   if(compare&&i&&!legs.length&&t.trip!==props.plan.branch.trip)continue
-   all.push({...t,stops,legs,key:v.key+'-'+t.trip,label:(compare?v.key+' · ':'')+'第'+t.trip+'趟',
-    color:compare?colors[i]:'#2164bc'})
+   for(const l of graph.legs){
+    if(l.trip!==t.trip)continue
+    const n=l.dates.filter(d=>matching.value.has(d)).length
+    if(linked.value&&!n)continue
+    const low=l.kind==='extra',optional=l.kind==='periodic'||l.kind==='skip'
+    if(low?!layersOn.low:optional?!layersOn.periodic:!linked.value||!layersOn.base)continue
+    legs.push({...l,color:low?grey:linked.value?tone(color,n/matching.value.size):color,dashed:low||optional})
+   }
+   if((view.value!=='AB'||(example.value?.variant||1)===i+1)){
+    for(const h of hints.value.filter(h=>h.trip===t.trip)){
+     const style={color:ids.value.includes(h.point.id)?'#db2777':grey,dashed:true,hint:true,trip:t.trip}
+     legs.push({...style,from:h.from,to:h.point},{...style,from:h.point,to:h.to})
+    }
+   }
+   all.push({...t,legs,key:v.key+'-'+t.trip,label:(view.value==='AB'?v.key+' · ':'')+'第'+t.trip+'趟',color})
   }
  })
  return all
 })
-const lineColor=(r,l)=>view.value==='AB'?(l.common?faded:r.color):
- ({periodic:'#088561',extra:'#e27c14',skip:grey,main:r.color})[l.kind]
 const same=(a,b)=>Number(a.longitude)===Number(b.longitude)&&Number(a.latitude)===Number(b.latitude)
 const roads=shallowRef(new Map())
-const straight=computed(()=>new Set(routes.value.flatMap(r=>r.legs).filter(l=>!same(l.from,l.to)&&!roads.value.has(legKey(l.from,l.to))).map(l=>legKey(l.from,l.to))).size)
-
+const roadLegs=computed(()=>{
+ const all=routes.value.flatMap(r=>r.legs).filter(l=>!l.hint&&!same(l.from,l.to))
+ return [...new Map(all.map(l=>[legKey(l.from,l.to),l])).values()]
+})
+const straight=computed(()=>roadLegs.value.filter(l=>!roads.value.has(legKey(l.from,l.to))).length)
 const marker=(p,facilityId,label,routeColor,note,extra)=>({facilityId,facilityName:p.name,longitude:p.longitude,latitude:p.latitude,
- overviewOrder:label,routeColor,note,comparisonSelected:selected.value===facilityId,...extra})
+ overviewOrder:label,routeColor,note,comparisonSelected:ids.value.includes(facilityId)||selected.value===facilityId,...extra})
 const siteMarkers=computed(()=>({
  base:marker(props.draft.base,'site:base','车队',site,'出发与收车'),
  dump:marker(props.draft.dump,'site:dump','卸料',site,'每趟卸料')
 }))
-const crossing=computed(()=>new Map(data.value.crossing.map(c=>[c.id,'按日期换趟：'+crossingText(c)])))
-const mainMarkers=computed(()=>{
- const moved=new Map(data.value.moved.map(m=>[m.id,m])),result=new Map()
- for(const r of routes.value)r.stops.forEach((s,i)=>{
+const pointMarkers=computed(()=>{
+ const result=new Map(),moved=new Map(data.value.moved.map(m=>[m.id,m]))
+ const crossing=new Map(data.value.crossing.map(c=>[c.id,crossingText(c)]))
+ function add(s,color,label,note,hollow=false){
   if(result.has(s.id))return
-  const m=view.value==='AB'&&moved.get(s.id)
-  const note=['主线第 '+s.trip+' 趟第 '+(i+1)+' 站',m&&'A 第 '+m.a+' → B 第 '+m.b,crossing.value.get(s.id)].filter(Boolean).join('；')
-  result.set(s.id,marker(s,s.id,m?'A'+m.a+'→B'+m.b:s.trip+'-'+(i+1),m?purple:r.color,note,{hideLabel:view.value==='AB'&&s.trip!==props.plan.branch.trip}))
+  if(linked.value&&!preview.value){
+   const relation=link.value.relation(s.id)
+   color=tone(color,relation==='all'?1:relation==='some'?0.5:0)
+   note+=' · '+({all:'每次同收',some:'部分同收',none:'从不同收'})[relation]
+  }
+  result.set(s.id,marker(s,s.id,label,color,[note,crossing.get(s.id)].filter(Boolean).join(' · '),
+    {hollow,hideLabel:hollow&&!tags.value&&!ids.value.includes(s.id)}))
+ }
+ for(const r of routes.value)r.stops.forEach((s,i)=>{
+  const m=!preview.value&&view.value==='AB'&&moved.get(s.id)
+  const label=m?'A'+m.a+'→B'+m.b:r.trip+'-'+(i+1)
+  add(s,m?purple:r.color,label,(preview.value?'试算':'主线')+'第 '+r.trip+' 趟第 '+(i+1)+' 站 · '+(s.frequency||s.kind||'按需'))
  })
+ if(!preview.value)for(const s of data.value.inserted){
+  const i=(view.value==='B'||(view.value==='AB'&&!graphs.value[0].visits.has(s.id)))?1:0
+  add(s,!graphs.value[i].visits.has(s.id)||s.kind==='按需'?grey:colorFor(i,s.trip),s.label,s.label+' · 30 天执行 '+s.executed+' 天 · 第 '+s.trip+' 趟',true)
+ }
  return result
 })
-const insertedMarkers=computed(()=>!layersOn.inserted?[]:data.value.inserted.filter(s=>activeGraphs.value.some(g=>g.visits.has(s.id))).map(s=>({trip:s.trip,point:marker(s,s.id,s.label,
- s.kind==='按需'?'#e27c14':'#088561',
- [s.kind+' · '+s.label+' · 30 天执行 '+s.executed+' 天 · 第 '+s.trip+' 趟',crossing.value.get(s.id)].filter(Boolean).join('；'),{hollow:true,hideLabel:!tags.value})})))
-const markers=computed(()=>[siteMarkers.value.base,siteMarkers.value.dump,...mainMarkers.value.values(),...insertedMarkers.value.map(x=>x.point),
- ...(layersOn.missing?data.value.missing.filter(m=>m.located).map(m=>marker(m,m.id,'未纳入','#be3345','未纳入 · '+m.reason+' · 到访 '+m.active+' 天',{hollow:true,hideLabel:!tags.value})):[]),
- ...(layersOn.loose?data.value.loose.filter(m=>m.located).map(m=>marker(m,m.id,'停车',grey,m.reason+' · '+m.active+' 天 '+m.count+' 次',{hideLabel:!tags.value})):[])])
+const markers=computed(()=>[siteMarkers.value.base,siteMarkers.value.dump,...pointMarkers.value.values(),
+ ...(!preview.value&&layersOn.missing?data.value.missing.filter(m=>m.located).map(m=>{
+  const h=hints.value.find(x=>x.point.id===m.id)
+  const note=h?' · 建议第 '+h.trip+' 趟 '+h.from.name+' → '+m.name+' → '+h.to.name:''
+  return marker(m,m.id,'未纳入',grey,'未纳入 · '+m.reason+' · 到访 '+m.active+' 天'+note,{hollow:true,hideLabel:!tags.value})
+ }):[]),
+ ...(!preview.value&&layersOn.loose?data.value.loose.filter(m=>m.located).map(m=>marker(m,m.id,'停车',grey,m.reason+' · '+m.active+' 天 '+m.count+' 次',{hideLabel:!tags.value})):[])])
 const current=computed(()=>markers.value.find(m=>m.facilityId===selected.value))
 const layers=computed(()=>routes.value.map(r=>{
  const {base,dump}=siteMarkers.value
- const points=[...(r.trip===data.value.variants[0].trips[0].trip?[base]:[]),dump,...r.stops.map(s=>mainMarkers.value.get(s.id)),
-  ...insertedMarkers.value.filter(x=>x.trip===r.trip).map(x=>x.point)]
-
+ const visible=new Set(r.stops.map(p=>p.id))
+ for(const l of r.legs){visible.add(l.from.id);visible.add(l.to.id)}
+ if(!preview.value)for(const p of data.value.inserted)if(p.trip===r.trip)visible.add(p.id)
+ const points=[...(r.trip===routes.value[0].trip?[base]:[]),dump,...markers.value.filter(p=>visible.has(p.facilityId))]
  const segments=r.legs.map(l=>{
-  const path=roads.value.get(legKey(l.from,l.to))
-  return {path:path||[l.from,l.to],pathSource:path?'OD_CACHE':'DIRECT',color:lineColor(r,l),dashed:!path||l.kind==='skip'}
+  const path=!l.hint&&roads.value.get(legKey(l.from,l.to))
+  return {path:path||[l.from,l.to],pathSource:path?'OD_CACHE':'DIRECT',color:l.color,dashed:!path||l.dashed}
  })
- return {separate:true,key:r.key,label:r.label+(r.stops.length?' · 主线 '+r.stops.length+' 站':' · 按当天任务安排'),color:r.color,points,segments,
+ return {separate:true,key:r.key,label:r.label+' · '+(preview.value?'':'主线 ')+r.stops.length+' 站',color:r.color,points,segments,
   templateReference:r.legs.some(l=>!same(l.from,l.to)&&!roads.value.has(legKey(l.from,l.to)))}
 }))
-
 const loading=ref(false),progress=ref('')
 let request
 function stop(){request?.abort();loading.value=false}
@@ -202,8 +332,7 @@ async function load(){
  stop()
  if(!road.value)return
  const {signal}=request=new AbortController()
- const legs=[...new Map(graphs.value.flatMap(g=>g.legs).map(l=>[legKey(l.from,l.to),l])).values()]
-  .filter(l=>!same(l.from,l.to)&&!roads.value.has(legKey(l.from,l.to)))
+ const legs=roadLegs.value.filter(l=>!roads.value.has(legKey(l.from,l.to)))
  loading.value=true;progress.value=''
  try{
   if(!legs.length)return
@@ -216,10 +345,20 @@ async function load(){
  finally{if(!signal.aborted)loading.value=false}
 }
 onMounted(load)
-watch(()=>props.plan,()=>{roads.value=new Map();selected.value='';focus.value=area();load()})
+watch(()=>JSON.stringify(roadLegs.value.map(l=>legKey(l.from,l.to))),load)
+watch(()=>props.plan,()=>{roads.value=new Map();clear();mode.value='A';focus.value=area();load()})
 onBeforeUnmount(()=>request?.abort())
 </script>
 <style scoped>
+.link-panel{background:#f5f9ff;border:1px solid #d9e6f8;border-radius:8px;padding:12px;display:grid;gap:10px;min-width:0}
+.link-panel select,.simulation button{max-width:100%;font:inherit;color:#164989;border:1px solid #c6d9ed;padding:5px;background:white;border-radius:5px}
+.link-panel .chip{background:#e4efff;border-color:#9fbdea}
+.link-panel p,.link-panel details{margin:0}
+.link-panel small{color:#506987}
+.relations{display:flex;flex-wrap:wrap;gap:8px 24px}
+.relations summary{cursor:pointer}
+.simulation{padding:10px;background:#e6f6ef;color:#075a43;display:grid;gap:6px;justify-items:start}
+
 .green{color:#087553}.orange{color:#ab5308}
 .branch-list{max-height:460px;overflow:auto;border:1px solid #dce6f3;border-radius:9px;padding:12px}
 .fork{padding:10px 0;border-top:1px solid #e1eaf4}

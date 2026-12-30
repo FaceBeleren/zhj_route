@@ -78,7 +78,7 @@ export function overview(work,stats,draft,plan){
   executed:s.days.filter(Boolean).length}))
  const included=new Set(slots.map(s=>s.key))
  const missing=stats.rows.filter(r=>['collect','unknown'].includes(r.type)&&!included.has(r.key)).map(r=>({
-  id:'missing:'+r.key,name:r.name,longitude:r.longitude,latitude:r.latitude,located:validPoint(r),active:r.active||0,
+  id:'missing:'+r.key,key:r.key,name:r.name,longitude:r.longitude,latitude:r.latitude,located:validPoint(r),active:r.active||0,
   reason:reasonOf(r,draft.options.minDays)}))
  return {variants:b?[a,b]:[a],moved,crossing,inserted,missing,loose:looseStops(work),idle:days.filter(d=>!d.stops.length).length}
 }

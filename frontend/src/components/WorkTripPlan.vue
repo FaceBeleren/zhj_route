@@ -229,14 +229,15 @@
   <template v-else-if="plan">
    <div class="days">
     <button :class="{active:!day}" @click="date=''">{{plan.version===3?'全局总览':'主线概览'}}</button>
-    <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date}" @click="date=d.day">{{d.day.slice(5)}}{{plan.branch?(d.variant===2?' B':' A'):''}}{{d.problems?' ⚠':''}}</button>
+    <button v-for="d in result.days" :key="d.day" :class="{active:d.day===date,linkedDate:overviewFilters?.dates.includes(d.day)}" @click="date=d.day">{{d.day.slice(5)}}{{plan.branch?(d.variant===2?' B':' A'):''}}{{d.problems?' ⚠':''}}</button>
    </div>
+   <p v-if="overviewFilters?.ids.length">绿色下划线表示所选点共同收运的日期（{{overviewFilters.dates.length}} 天），所有日期仍可查看。<button v-if="day" @click="date=''">返回联动总览</button></p>
    <div v-if="day" class="daily">
     <strong>{{day.day}} · {{day.stops.filter(x=>x.index<draft.slots.length).length}} 次收运</strong>
     <span v-if="day.stops.length">预计 {{clock(day.stops.at(-1).arrival)}} 回场</span>
     <span v-else>当天无收运任务</span>
    </div>
-   <WorkOverview @date="date=$event" v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
+   <WorkOverview :filters="overviewFilters" @link="overviewFilters=$event" @date="date=$event" v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
    <p v-else>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
    <article v-for="(trip,index) in (day||plan.version!==3?trips:[])" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
@@ -370,6 +371,8 @@ async function runTest(){
  }catch(e){if(testRequest===request)testMessage.value=e.message}
  finally{if(testRequest===request)testing.value=false}
 }
+const overviewFilters=ref(null)
+watch(plan,()=>{overviewFilters.value=null})
 const running=ref(false),progress=ref(''),error=ref(''),date=ref(''),selected=ref('')
 const extraDate=ref(''),search=ref('')
 const extraDay=computed(()=>extraDate.value||options.value.start)
@@ -585,4 +588,5 @@ button.active,button.primary{color:white;background:#185ebc}
 small{display:block;margin-top:4px}
 article header{margin-top:0}.path{margin-bottom:0}
 .guide tr.chosen td{background:#e5f6ef;color:#006753;font-weight:600}
+.days button.linkedDate{box-shadow:inset 0 -3px #099c80}
 </style>
