@@ -26,7 +26,7 @@
    <button @click="focus=[...area(),draft.base,draft.dump]">看全程</button>
    <span v-if="loading" role="status">正在读取道路 {{progress}}</span>
    <button v-if="loading" @click="stop">停止</button>
-   <button v-else-if="road&&straight" @click="load">重试缺少的道路</button>
+   <button v-else-if="straight" @click="load">重试缺少的道路</button>
   </div>
   <div class="link-panel">
    <div class="switches">
@@ -54,8 +54,8 @@
     <div v-if="example" class="switches">
      <label>试算基准日 <select v-model="trialDate"><option v-for="d in link.pool" :key="d.day" :value="d.day">{{d.day}} · {{d.variant===2?'B':'A'}}</option></select></label>
      <template v-if="need.length">
-      <button @click="run" :disabled="busy">{{busy?'计算中…':'试算加收 '+need.length+' 站'}}</button>
-      <small>保留当天顺序，{{road?'按百度道路计算，缺失路段会补算':'按直线试排'}}，不写回方案。</small>
+      <button @click="run" :disabled="busy||finding">{{busy?'计算中…':'试算加收 '+need.length+' 站'}}</button>
+      <small>保留当天顺序，{{road||need.some(p=>p.kind==='按需')?'按百度道路计算，缺失路段会补算':'按直线试排'}}，不写回方案。</small>
      </template>
      <button v-else @click="emit('date',example.day)">查看当天路线</button>
     </div>
@@ -70,9 +70,21 @@
    </template>
    <small v-else>点选多个位置查看共同收运日。再点一次取消，点日期查看完整走法。</small>
    <p v-if="current" role="status"><strong>{{current.facilityName}}</strong>　{{current.note}}</p>
-   <p v-if="layersOn.low&&example&&!preview&&layersOn.missing">灰色虚线为{{example?.day}}的直线插入建议，各点单独估算。未归属、用途待确认的位置不连线。</p>
+   <div v-if="hintDay" class="switches low-info">
+    <span>{{hintDay.day}} · 低频点逐个试插，优先同小区趟次，按百度道路比较新增里程。缺少的道路会补算。</span>
+    <small v-if="hints.some(h=>h.delta<0)">百度分段推荐道路可能比原路段短，里程差仅供参考。</small>
+    <template v-if="finding"><span role="status">正在比较插入位置 {{hintProgress}}</span><button @click="cancelHints">停止</button></template>
+    <template v-else-if="hintError"><span class="warn">{{hintError}}</span><button @click="findHints">重试</button></template>
+    <template v-else>
+     <button v-for="h in hints" :key="h.point.id" @click="pick(h.point.id)" :title="h.from.name+' → '+h.point.name+' → '+h.to.name">
+      {{h.point.name}} · 第 {{h.trip}} 趟 · {{deltaText(h.delta)}}
+     </button>
+     <span v-for="p in unavailable" :key="p.id" class="warn">{{p.name}} · {{draft.options.limit&&!p.volume?'缺少桶容量':'无可行插入位置'}}</span>
+    </template>
+   </div>
   </div>
-  <p v-if="straight&&!loading" class="warn">{{road?straight+' 段缺少百度道路，':'当前为直线试排，'}}未获取道路的段用直线虚线示意。</p>
+  <p v-if="straight&&!loading" class="warn">{{straight}} 段缺少百度道路折线，低频点缺失路段不连线，其他缺失段用直线示意。</p>
+  <p v-if="!road&&!previewRoad" class="warn">主线为直线试排，低频点插入单独使用百度道路。</p>
   <RouteMapPanel :original-points="[]" :show-original="false" :show-playback="false" :show-optimized-toggle="false"
    :optimized-points="markers" :route-layers="layers" :focus-legend-on-click="true" selectable-markers
    :focus-points="focus" changed-point-color="#e11d48" @select-point="p=>toggle(String(p.facilityId))"/>
@@ -128,7 +140,7 @@
 <script setup>
 import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
-import {linkedDays,hint,eligiblePoints,simulate,dayLegs} from '../workLinkedRoutes.js'
+import {linkedDays,roadHints,eligiblePoints,simulate} from '../workLinkedRoutes.js'
 import {overview,overviewLegs,routeGraph,legKey} from '../workOverview.js'
 import {overviewRoads} from '../workRoadCosts.js'
 const emit=defineEmits(['date','link'])
@@ -164,7 +176,11 @@ let controller
 function resetTrial(){
  controller?.abort();preview.value=null;failure.value='';busy.value=false
 }
-watch(link,()=>{trialDate.value=link.value.example?.day||'';resetTrial()})
+watch(link,()=>{
+ const eligible=link.value.matches.length?link.value.matches:link.value.pool
+ if(!eligible.some(d=>d.day===trialDate.value))trialDate.value=link.value.example?.day||''
+ resetTrial()
+})
 watch(trialDate,resetTrial)
 watch([link,trialDate,layersOn,tags],()=>{
  emit('link',{mode:mode.value,ids:[...ids.value],day:trialDate.value,layers:{...layersOn},tags:tags.value,
@@ -220,11 +236,33 @@ const branches=computed(()=>graphs.value.flatMap((g,i)=>{
  if(view.value!=='AB'&&view.value!==variant)return []
  return g.groups.map((b,j)=>({...b,variant,key:variant+'-'+j}))
 }))
-const hints=computed(()=>{
- if(!layersOn.low||!example.value||!layersOn.missing)return []
- const legs=dayLegs(example.value,props.draft)
- return available.value.map(p=>hint(p,legs)).filter(Boolean)
-})
+const hintDay=computed(()=>layersOn.low&&layersOn.missing&&!preview.value&&available.value.length?example.value:null)
+const hints=shallowRef([]),finding=ref(false),hintError=ref(''),hintProgress=ref('')
+const unavailable=computed(()=>available.value.filter(p=>!hints.value.some(h=>h.point.id===p.id)))
+const deltaText=m=>(m<0?'减少 ':'增加 ')+(Math.abs(m)/1000).toFixed(3)+' km'
+let hintRequest
+function cancelHints(){
+ hintRequest?.abort()
+ if(finding.value)hintError.value='已停止比较'
+ finding.value=false
+}
+async function findHints(){
+ cancelHints()
+ hints.value=[];hintError.value='';hintProgress.value=''
+ if(!hintDay.value)return
+ const {signal}=hintRequest=new AbortController()
+ finding.value=true
+ try{
+  const found=await roadHints(props.draft,hintDay.value,available.value,props.api,signal,job=>{
+   if(!signal.aborted)hintProgress.value=(job.reused+job.done)+' / '+job.total
+  })
+  if(!signal.aborted)hints.value=found
+ }catch(e){if(!signal.aborted)hintError.value=e.message}
+ finally{if(!signal.aborted)finding.value=false}
+}
+watch([hintDay,available],findHints)
+onMounted(findHints)
+onBeforeUnmount(cancelHints)
 const matching=computed(()=>new Set(link.value.matches.map(d=>d.day)))
 const linked=computed(()=>ids.value.length>0&&matching.value.size>0)
 const tone=(color,ratio)=>ratio===0?'#9aa5b5':ratio===1?color:'#'+color.slice(1).match(/../g).map(x=>Math.round(120+parseInt(x,16)/2).toString(16)).join('')
@@ -235,7 +273,11 @@ const routes=computed(()=>{
   return [...new Set(route.map(l=>l.trip))].map(trip=>({
    key:'trial-'+trip,label:'试算 · 第'+trip+'趟',trip,color:colorFor(0,trip),
    stops:visits.filter(p=>p.trip===trip),
-   legs:route.filter(l=>l.trip===trip).map(l=>({...l,color:colorFor(0,trip),dashed:need.value.some(p=>p.id===l.from.id||p.id===l.to.id)}))
+   legs:route.filter(l=>l.trip===trip).map(l=>{
+    const added=need.value.find(p=>p.id===l.from.id||p.id===l.to.id)
+    const low=l.from.kind==='按需'||l.to.kind==='按需'
+    return {...l,color:low?grey:colorFor(0,trip),hint:low,dashed:low||!!added}
+   })
   }))
  }
  const all=[]
@@ -258,7 +300,7 @@ const routes=computed(()=>{
    }
    if((view.value!=='AB'||(example.value?.variant||1)===i+1)){
     for(const h of hints.value.filter(h=>h.trip===t.trip)){
-     const style={color:ids.value.includes(h.point.id)?'#db2777':grey,dashed:true,hint:true,trip:t.trip}
+     const style={color:grey,dashed:true,hint:true,trip:t.trip}
      legs.push({...style,from:h.from,to:h.point},{...style,from:h.point,to:h.to})
     }
    }
@@ -270,10 +312,12 @@ const routes=computed(()=>{
 const same=(a,b)=>Number(a.longitude)===Number(b.longitude)&&Number(a.latitude)===Number(b.latitude)
 const roads=shallowRef(new Map())
 const roadLegs=computed(()=>{
- const all=routes.value.flatMap(r=>r.legs).filter(l=>!l.hint&&!same(l.from,l.to))
+ const all=routes.value.flatMap(r=>r.legs).filter(l=>!same(l.from,l.to))
  return [...new Map(all.map(l=>[legKey(l.from,l.to),l])).values()]
 })
-const straight=computed(()=>roadLegs.value.filter(l=>!roads.value.has(legKey(l.from,l.to))).length)
+const previewRoad=computed(()=>!!preview.value&&need.value.some(p=>p.kind==='按需'))
+const missingRoads=computed(()=>roadLegs.value.filter(l=>(road.value||l.hint||l.kind==='extra'||previewRoad.value)&&!roads.value.has(legKey(l.from,l.to))))
+const straight=computed(()=>missingRoads.value.length)
 const marker=(p,facilityId,label,routeColor,note,extra)=>({facilityId,facilityName:p.name,longitude:p.longitude,latitude:p.latitude,
  overviewOrder:label,routeColor,note,comparisonSelected:ids.value.includes(facilityId)||selected.value===facilityId,...extra})
 const siteMarkers=computed(()=>({
@@ -307,7 +351,7 @@ const pointMarkers=computed(()=>{
 const markers=computed(()=>[siteMarkers.value.base,siteMarkers.value.dump,...pointMarkers.value.values(),
  ...(!preview.value&&layersOn.missing?data.value.missing.filter(m=>m.located).map(m=>{
   const h=hints.value.find(x=>x.point.id===m.id)
-  const note=h?' · 建议第 '+h.trip+' 趟 '+h.from.name+' → '+m.name+' → '+h.to.name:''
+  const note=h?' · 建议第 '+h.trip+' 趟 '+h.from.name+' → '+m.name+' → '+h.to.name+' · '+deltaText(h.delta):''
   return marker(m,m.id,'未纳入',grey,'未纳入 · '+m.reason+' · 到访 '+m.active+' 天'+note,{hollow:true,hideLabel:!tags.value})
  }):[]),
  ...(!preview.value&&layersOn.loose?data.value.loose.filter(m=>m.located).map(m=>marker(m,m.id,'停车',grey,m.reason+' · '+m.active+' 天 '+m.count+' 次',{hideLabel:!tags.value})):[])])
@@ -319,9 +363,10 @@ const layers=computed(()=>routes.value.map(r=>{
  if(!preview.value)for(const p of data.value.inserted)if(p.trip===r.trip)visible.add(p.id)
  const points=[...(r.trip===routes.value[0].trip?[base]:[]),dump,...markers.value.filter(p=>visible.has(p.facilityId))]
  const segments=r.legs.map(l=>{
-  const path=!l.hint&&roads.value.get(legKey(l.from,l.to))
+  const path=roads.value.get(legKey(l.from,l.to))
+  if((l.hint||l.kind==='extra')&&!path)return null
   return {path:path||[l.from,l.to],pathSource:path?'OD_CACHE':'DIRECT',color:l.color,dashed:!path||l.dashed}
- })
+ }).filter(Boolean)
  return {separate:true,key:r.key,label:r.label+' · '+(preview.value?'':'主线 ')+r.stops.length+' 站',color:r.color,points,segments,
   templateReference:r.legs.some(l=>!same(l.from,l.to)&&!roads.value.has(legKey(l.from,l.to)))}
 }))
@@ -330,9 +375,8 @@ let request
 function stop(){request?.abort();loading.value=false}
 async function load(){
  stop()
- if(!road.value)return
  const {signal}=request=new AbortController()
- const legs=roadLegs.value.filter(l=>!roads.value.has(legKey(l.from,l.to)))
+ const legs=missingRoads.value
  loading.value=true;progress.value=''
  try{
   if(!legs.length)return
@@ -345,7 +389,7 @@ async function load(){
  finally{if(!signal.aborted)loading.value=false}
 }
 onMounted(load)
-watch(()=>JSON.stringify(roadLegs.value.map(l=>legKey(l.from,l.to))),load)
+watch(()=>JSON.stringify([previewRoad.value,roadLegs.value.map(l=>legKey(l.from,l.to))]),load)
 watch(()=>props.plan,()=>{roads.value=new Map();clear();mode.value='A';focus.value=area();load()})
 onBeforeUnmount(()=>request?.abort())
 </script>

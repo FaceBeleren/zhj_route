@@ -1,4 +1,3 @@
-import {meters} from './parkingOwnership.js'
 import {forecast} from './workFuture.js'
 import {edgeCosts} from './workRoadCosts.js'
 import {legKey} from './workOverview.js'
@@ -32,26 +31,94 @@ export function dayLegs(day,draft){
  })
 }
 
-// 灰线仅提示一个插入位置，锚点取自同一作业日，不串接未确认的停车。
-export function hint(point,legs){
- let best
- for(const l of legs){
-  if(!l.from.id&&!l.to.id)continue
-  if(point.rule.tripMode==='fixed'&&Number(point.rule.trip)!==l.trip)continue
-  if(point.rule.order==='first'&&l.from.id||point.rule.order==='last'&&l.to.id)continue
-  const delta=meters(l.from,point)+meters(point,l.to)-meters(l.from,l.to)
-  if(!best||delta<best.delta)best={...l,point,delta}
- }
- return best
-}
-
+// 只使用点位库父点标识关联同一小区。无父点时不靠名称猜测。
 export function eligiblePoints(missing,rows){
  const byKey=new Map(rows.map(p=>[p.key,p]))
  return missing.flatMap(m=>{
   const p=byKey.get(m.key)
   if(!m.located||p?.type!=='collect')return []
-  return [{...m,rule:p.rules||{},minutes:p.minutes??p.avgStop??0,volume:p.volume,n:1,kind:'按需',frequency:'临时加收'}]
+  const parent=p.libraryParent||p.key
+  const siblings=rows.filter(r=>r.key!==p.key&&(r.libraryParent||r.key)===parent).map(r=>r.key)
+  return [{...m,siblings,rule:p.rules||{},minutes:p.minutes??p.avgStop??0,volume:p.volume,n:1,kind:'按需',frequency:'临时加收'}]
  })
+}
+
+function preferred(point,legs,draft){
+ const rule=point.rule
+ if(rule.tripMode==='fixed'||rule.tripMode==='prefer')return [+rule.trip]
+ const siblings=new Set(point.siblings)
+ const today=legs.filter(l=>siblings.has(l.to.key)).map(l=>l.trip)
+ if(today.length)return [...new Set(today)]
+ const weight=new Map()
+ for(const s of draft.slots)if(siblings.has(s.key)){
+  weight.set(s.trip,(weight.get(s.trip)||0)+s.days.filter(Boolean).length)
+ }
+ const peak=Math.max(...weight.values())
+ return [...weight.keys()].filter(t=>weight.get(t)===peak)
+}
+
+// 同一低频点独立插入，先比较同小区趟内的所有合法空隙，均不可行时才考虑其他趟。
+export function insertionGroups(point,legs,draft){
+ const priority=preferred(point,legs,draft)
+ const groups=[[],[]]
+ for(const l of legs){
+  if(!l.from.id&&!l.to.id)continue
+  if(point.rule.order==='first'&&l.from.id||point.rule.order==='last'&&l.to.id)continue
+  if(l.from.rule?.order==='last'||l.to.rule?.order==='first')continue
+  const fallback=priority.length&&!priority.includes(l.trip)
+  if(fallback&&point.rule.tripMode==='fixed')continue
+  groups[fallback?1:0].push(l)
+ }
+ return groups
+}
+
+function simulateOrder(draft,slots,matrix,order){
+ const copy={...draft,slots,options:{...draft.options,free:false}}
+ const result=forecast(copy,matrix,slots.map((_,i)=>i)).solve(order,0)
+ return {result,copy}
+}
+
+function bestInsertion(draft,original,point,candidates,matrix){
+ const ids=original.map(s=>s.id)
+ const before=simulateOrder(draft,original,matrix,ids).result
+ let best
+ for(const l of candidates){
+  const {from,to,trip}=l
+  const delta=matrix[from.key][point.key].meters+matrix[point.key][to.key].meters-matrix[from.key][to.key].meters
+  if(best&&delta>best.delta)continue
+  const order=ids.slice()
+  order.splice(from.id?ids.indexOf(from.id)+1:original.findIndex(p=>p.trip===trip),0,point.id)
+  const slots=original.concat({...point,trip})
+  const {result,copy}=simulateOrder(draft,slots,matrix,order)
+  if(result.issues>before.issues||result.stops.some(x=>x.index===original.length&&x.alerts.length))continue
+  if(!best||delta<best.delta||result.wait<best.result.wait)best={...l,point,delta,result,copy}
+ }
+ return best
+}
+
+export async function roadHints(draft,day,points,api,signal,notify){
+ const legs=dayLegs(day,draft)
+ const original=day.stops.flatMap(x=>draft.slots[x.index]?[{...draft.slots[x.index],trip:x.trip}]:[])
+ const groups=points.map(p=>insertionGroups(p,legs,draft))
+ const found=new Map()
+ for(let tier=0;tier<2;tier++){
+  const pairs=new Map()
+  const add=(a,b)=>pairs.set(legKey(a,b),[a,b])
+  points.forEach((p,i)=>{
+   if(found.has(p.id)||draft.options.limit&&!(p.volume>0))return
+   for(const l of groups[i][tier]){add(l.from,p);add(p,l.to)}
+  })
+  if(!pairs.size)continue
+  for(const l of legs)add(l.from,l.to)
+  const matrix=await edgeCosts([...pairs.values()],true,0,api,signal,undefined,undefined,false,notify)
+  signal.throwIfAborted()
+  points.forEach((p,i)=>{
+   if(found.has(p.id)||!groups[i][tier].length||draft.options.limit&&!(p.volume>0))return
+   const h=bestInsertion(draft,original,p,groups[i][tier],matrix)
+   if(h)found.set(p.id,h)
+  })
+ }
+ return [...found.values()]
 }
 
 // 仅在副本上补站。保留所选日实际趟次及已有站点先后，按需点按可行位置插入。
@@ -61,11 +128,16 @@ export async function simulate(draft,day,selected,api,signal){
  const extra=selected.filter(p=>!ids.includes(p.id))
  if(!extra.length)throw Error('当天已安排所有选中点')
  const legs=dayLegs(day,draft)
+ const low=extra.filter(p=>p.kind==='按需')
+ const hints=low.length?await roadHints(draft,day,low,api,signal):[]
+ if(extra.length===1&&hints.length){
+  const {copy,result,delta}=hints[0]
+  return previewResult(day,ids,copy,result,delta)
+ }
  const added=extra.map(p=>{
   if(draft.options.limit&&!(p.volume>0))throw Error(p.name+' 缺少桶容量')
-  const guess=hint(p,legs)
-  if(!guess)throw Error(p.name+' 在当天没有可用趟次')
-  const trip=p.kind==='按需'?guess.trip:p.trip
+  const trip=p.kind==='按需'?hints.find(h=>h.point.id===p.id)?.trip:p.trip
+  if(!trip)throw Error(p.name+' 当天没有满足约束的插入位置')
   if(!original.some(q=>q.trip===trip))throw Error(p.name+' 指定的趟次当天未出车')
   if(p.n>1&&!original.concat(extra).some(q=>q.key===p.key&&q.n===p.n-1))throw Error(p.name+' 缺少前一次访问')
   return {...p,trip}
@@ -79,13 +151,17 @@ export async function simulate(draft,day,selected,api,signal){
   add(p.trip===original[0].trip?draft.base:draft.dump,p)
   add(p,draft.dump)
  }
- const matrix=await edgeCosts([...pairs.values()],draft.options.road,draft.speed,api,signal)
+ const matrix=await edgeCosts([...pairs.values()],low.length>0||draft.options.road,draft.speed,api,signal)
  signal.throwIfAborted()
  const copy={...draft,slots,options:{...draft.options,free:false}}
  const before=legs.reduce((sum,l)=>sum+matrix[l.from.key][l.to.key].meters,0)
  const result=forecast(copy,matrix,slots.map((_,i)=>i)).solve(ids,5)
+ return previewResult(day,ids,copy,result,result.meters-before)
+}
+
+function previewResult(day,ids,copy,result,delta){
  const route=dayLegs(result,copy)
  const visits=route.flatMap((l,i)=>l.to.id?[{...l.to,trip:l.trip,prev:l.from,next:route[i+1].to,
   added:!ids.includes(l.to.id),alerts:result.stops[i].alerts}]:[])
- return {route,visits,issues:result.issues,meters:result.meters,delta:result.meters-before,day:day.day}
+ return {route,visits,issues:result.issues,meters:result.meters,delta,day:day.day}
 }
