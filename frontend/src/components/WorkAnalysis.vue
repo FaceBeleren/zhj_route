@@ -639,7 +639,7 @@ onMounted(async()=>{
 .matrix th .sortField{font:inherit;color:inherit;border:0;background:transparent;padding:2px 0}
 .matrix th .sortField span{font-size:11px;color:#8195ac}
 .matrix th .sorting,.matrix th .sorting span,.matrix th .sortField:hover{color:#075dc9;background:#dfecff}
-.matrix td button:not(.link){width:43px;height:30px;padding:0;border:none;background:#f8fafc}
+.matrix :where(td) button:not(.link){width:43px;height:30px;padding:0;border:none;background:#f8fafc}
 .matrix button.different{box-shadow:inset 0 0 0 2px #ed8c26}
 .matrix button.one{background:#dbeafe;color:#1556a1}.matrix button.many{background:#2264c9;color:white}.matrix button.na{background:#e3e7ec;color:#64748b}
 .split{display:grid;grid-template-columns:1.6fr minmax(340px,1fr);gap:15px}
