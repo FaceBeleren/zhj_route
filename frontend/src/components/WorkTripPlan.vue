@@ -28,7 +28,7 @@
    <label>距离依据<select v-model="options.road"><option :value="false">直线试排</option><option :value="true">百度道路</option></select></label>
    <label v-if="!options.road">试排速度 km/h<input type="number" min="1" v-model.number="options.speed"></label>
    <label>至少出现（天）<input type="number" min="1" v-model.number="options.minDays"></label>
-   <label>主线到访率（%）<input type="number" min="1" max="100" v-model.number="options.threshold"></label>
+   <label>优化参考到访率（%）<input type="number" min="1" max="100" v-model.number="options.threshold"></label>
    <label>分趟方式<select v-model="options.free"><option :value="false">固定分趟</option><option :value="true">自由分趟</option></select></label>
    <label v-if="!options.free">周期点顺序<select :value="options.periodicMode||'auto'" @change="options.periodicMode=$event.target.value">
     <option value="auto">自动推荐</option><option value="fixed">固定顺序</option><option value="dynamic">逐日插入</option>
@@ -68,7 +68,7 @@
   </details>
   <p v-if="preview.error" class="warn">{{preview.error}}</p>
   <template v-else>
-   <p>主线 {{mainCount}} 站 · 周期 {{draft.slots.filter(s=>s.kind==="周期").length}} 站 · 按需 {{draft.slots.filter(s=>s.kind==="按需").length}} 站 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。按访问位置计数，重复收运分别计站。到访率决定主线，确认频次决定执行日。</p>
+   <p>每日 {{draft.slots.filter(s=>displayKind(s)==="主线").length}} 站 · 周期 {{draft.slots.filter(s=>displayKind(s)==="周期").length}} 站 · 按需 {{draft.slots.filter(s=>s.kind==="按需").length}} 站 · {{draft.slots.filter(s=>!s.confirmed).length}} 个使用建议频次。按访问位置计数，重复收运分别计站。按规划频次分层，到访率仅供优化参考。</p>
    <details class="preview">
     <summary>查看主线、周期和按需位置</summary>
     <div class="classes">
@@ -238,13 +238,13 @@
     <span v-else>当天无收运任务</span>
    </div>
    <WorkOverview :filters="overviewFilters" @link="overviewFilters=$event" @date="date=$event" v-if="!day&&plan.version===3" :work="work" :stats="stats" :draft="draft" :plan="plan" :api="api"/>
-   <p v-else>蓝色为主线，绿色为当天插入。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
+   <p v-else>蓝色为每日点，绿色为周期或按需点。选择日期后按当日顺序编号（含卸料），显示预计开始作业时间。</p>
    <article v-for="(trip,index) in (day||plan.version!==3?trips:[])" :key="trip.number">
     <header><strong>第 {{trip.number}} 趟　{{index?draft.dump.name:draft.base.name}} → {{draft.dump.name}}</strong>
      <span>{{trip.enabled.length}} 个任务 <template v-if="day">· 桶容量合计 {{trip.liters.toLocaleString()}} L{{options.limit?" · 约 "+(trip.liters/options.litersPerTon).toFixed(2)+" 吨":""}}{{trip.missing?'（部分未配置）':''}}</template>{{day&&trip.end?' · '+clock(trip.end.arrival)+' 卸料':''}}</span>
     </header>
     <div class="path">
-     <button v-for="item in trip.items" :key="item.s.id" :class="{extra:!(item.s.main??item.s.daily),off:!item.on,bad:item.stop?.alerts?.length,focused:day&&String(item.rank)===selected}"
+     <button v-for="item in trip.items" :key="item.s.id" :class="{extra:displayKind(item.s)!=='主线',off:!item.on,bad:item.stop?.alerts?.length,focused:day&&String(item.rank)===selected}"
       @click="focus(item)" :title="item.s.frequency+' · 历史到访 '+item.s.support+' 天'">
       <b>{{item.rank}}　{{item.s.name}}{{item.s.n>1?' · 第'+item.s.n+'次':''}}</b>
       <small>{{item.s.frequency}}{{item.stop?' · '+clock(item.stop.arrival):''}}{{item.stop?.waiting>0?' · 等待 '+Math.ceil(item.stop.waiting/60)+' 分':''}}</small>
@@ -275,6 +275,7 @@ import WorkMileageCompare from './WorkMileageCompare.vue'
 import {gpsRule,mileageChange,excludedMileage} from '../workGpsMileage.js'
 import {backtest,pairedMileage} from '../workBacktest.js'
 const renderVersion=ref(0)
+import {displayKind} from '../workOverview.js'
 import {weekNames} from '../workSchedule.js'
 import {buildDraft,defaults,previewTasks} from '../workRouteDraft.js'
 import {edgeCosts} from '../workRoadCosts.js'
@@ -306,14 +307,14 @@ const pairCount=computed(()=>futurePairs(draft.value).length)
 const mainCount=computed(()=>draft.value.slots.filter(s=>s.main).length)
 const categories=computed(()=>{
  const groups=[
-  {name:'高频主线',note:'按到访天数筛选，执行日仍服从规划频次。',items:[]},
+  {name:'每日主线',note:'按规划频次每天收运。',items:[]},
   {name:'周期插入',note:'有排期的其他位置，保留基准日和星期。',items:[]},
   {name:'按需安排',note:'缺少稳定排期或未达到天数门槛，可在上方添加。',items:[]}
  ]
  const first=new Map(draft.value.slots.filter(s=>s.n===1).map(s=>[s.key,s]))
  for(const row of props.stats.rows.filter(r=>r.type==='collect')){
   const s=first.get(row.key)
-  const group=s?.main?0:s?.kind==='周期'?1:2
+  const group=!s?2:displayKind(s)==='主线'?0:displayKind(s)==='周期'?1:2
   const label=s?.kind==='按需'?s.days.filter(Boolean).length+' 天已指定':s?.frequency||'未排入'
   groups[group].items.push({key:row.key,name:row.name,info:'到访 '+row.active+' 天 · '+label})
  }

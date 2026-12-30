@@ -88,3 +88,20 @@ test('总览只连接同日相邻站，互斥支线保留日期和直通走法',
  assert.ok(!g.legs.some(l=>l.from.key==='x'&&l.to.key==='y'))
  assert.deepEqual(routeGraph(plan,draft,2).legs.map(l=>l.to.key),['b','a','dump','base'])
 })
+
+test('规划每日点进入实线，历史高频改隔日显示周期，不改变原排程',()=>{
+ const {work,stats,draft,plan}=sample()
+ // 模拟优化器仍以历史高频点 x 作锚点，低频 b 每日插入。
+ Object.assign(draft.slots.find(s=>s.key==='b'),{main:false,kind:'周期'})
+ Object.assign(draft.slots.find(s=>s.key==='x'),{main:true,kind:'主线'})
+ const before=JSON.stringify({draft,plan})
+ const data=overview(work,stats,draft,plan)
+ for(const v of data.variants){
+  assert.deepEqual(v.trips[0].stops.map(s=>s.key).sort(),['a','b','c'])
+ }
+ assert.deepEqual(data.inserted.map(s=>[s.key,s.kind]),[['x','周期']])
+ const legs=[1,2].flatMap(v=>routeGraph(plan,draft,v).legs)
+ assert.ok(legs.some(l=>l.to.key==='x'&&l.kind==='periodic'))
+ assert.ok(legs.some(l=>l.to.key==='b'&&l.kind==='main'))
+ assert.equal(JSON.stringify({draft,plan}),before)
+})

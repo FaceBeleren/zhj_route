@@ -14,9 +14,9 @@
     <span>{{data.moved.length}} 个位置调序</span>
    </button>
   </div>
-  <p>里程取 30 天实际排程，含当天插入的点{{data.idle?'，不含 '+data.idle+' 个无任务日':''}}。基础主线展示常走顺序，周期和按需路线按执行日连接。分支天数仅适用于当前走法，选日期可看完整路线。</p>
+  <p>里程取未来 30 天排班，含当天插入的点{{data.idle?'，不含 '+data.idle+' 个无任务日':''}}。每日主线展示该走法中最常见的每日点顺序，周期和按需路线按执行日连接。分支天数仅适用于当前走法，选日期可看完整路线。</p>
   <div class="switches">
-   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.base"> 基础主线</label>
+   <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.base"> 每日主线</label>
    <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.periodic"> 周期路线</label>
    <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.low" @change="layersOn.low&&(layersOn.missing=true)"> 低频与按需</label>
    <label><input type="checkbox" :disabled="!!preview" v-model="layersOn.missing"> 未纳入位置（{{data.missing.length}}）</label>
@@ -33,14 +33,14 @@
     <strong>点位联动</strong>
     <select aria-label="添加联动点位" value="" @change="toggle($event.target.value);$event.target.value=''">
      <option value="">点地图或选择收运点</option>
-     <option v-for="p in choices" :key="p.id" :value="p.id" :disabled="ids.includes(p.id)">{{p.name}}{{p.n>1?' · 第'+p.n+'次':''}} · {{p.kind}}</option>
+     <option v-for="p in choices" :key="p.id" :value="p.id" :disabled="ids.includes(p.id)">{{p.name}}{{p.n>1?' · 第'+p.n+'次':''}} · {{displayKind(p)}}</option>
     </select>
     <button v-for="p in chosen" :key="p.id" class="chip" @click="toggle(p.id)">{{p.name}}{{p.n>1?' · 第'+p.n+'次':''}} ×</button>
     <button v-if="ids.length" @click="clear">清除选择</button>
    </div>
    <template v-if="ids.length">
     <div class="switches" role="status">
-     <strong v-if="link.matches.length">共同收运 {{link.matches.length}} 天 · 全日均 {{(link.mean/1000).toFixed(2)}} km</strong>
+     <strong v-if="link.matches.length">计划共同收运 {{link.matches.length}} 天 · 全日均 {{(link.mean/1000).toFixed(2)}} km</strong>
      <strong v-else class="warn">当前走法没有全部选中点同日收运的安排</strong>
      <button v-if="view!=='AB'&&plan.branch" @click="mode='AB'">查两种走法</button>
      <button v-for="d in link.matches" :key="d.day" @click="emit('date',d.day)">{{d.day.slice(5)}}</button>
@@ -89,7 +89,7 @@
    :optimized-points="markers" :route-layers="layers" :focus-legend-on-click="true" selectable-markers
    :focus-points="focus" changed-point-color="#e11d48" @select-point="p=>toggle(String(p.facilityId))"/>
   <p class="legend">
-   <span v-if="preview">试算路线 · 虚线为新增站点关联路段</span><span v-else>实心为主线，空心为周期或按需点</span><span v-if="!preview">各趟分色，彩色虚线为周期路线，灰色虚线为低频与按需</span>
+   <span v-if="preview">试算路线 · 虚线为新增站点关联路段</span><span v-else>实心为每天收运，彩色空心为周期收运，灰色空心为按需或未纳入点</span><span v-if="!preview">各趟分色，彩色虚线为周期路线，灰色虚线为低频与按需</span>
    <span v-if="view==='AB'">蓝线 A / 橙线 B，紫色点为调序</span>
    <span>灰色空心为未纳入，灰色实心为未归属停车</span><span>红色为选中，浅色为部分同收，灰色为不同收或未排入</span>
   </p>
@@ -141,7 +141,7 @@
 import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue'
 import RouteMapPanel from './RouteMapPanel.vue'
 import {linkedDays,roadHints,eligiblePoints,simulate} from '../workLinkedRoutes.js'
-import {overview,overviewLegs,routeGraph,legKey} from '../workOverview.js'
+import {displayKind,overview,overviewLegs,routeGraph,legKey} from '../workOverview.js'
 import {overviewRoads} from '../workRoadCosts.js'
 const emit=defineEmits(['date','link'])
 const props=defineProps({work:Object,stats:Object,draft:Object,plan:Object,api:Function,filters:Object})
@@ -206,7 +206,7 @@ function toggle(id){
   ids.value=ids.value.filter(k=>k!==id);selected.value=ids.value.at(-1)||''
  }else{
   if(p.kind==='按需'){layersOn.low=true;layersOn.missing=true}
-  if(p.kind==='周期'||p.kind==='主线'&&!p.daily)layersOn.periodic=true
+  if(displayKind(p)==='周期')layersOn.periodic=true
   ids.value=[...ids.value,id];selected.value=id
  }
 }
@@ -294,7 +294,7 @@ const routes=computed(()=>{
     if(l.trip!==t.trip)continue
     const n=l.dates.filter(d=>matching.value.has(d)).length
     if(linked.value&&!n)continue
-    const low=l.kind==='extra',optional=l.kind==='periodic'||l.kind==='skip'
+    const low=l.kind==='extra',optional=l.kind==='periodic'
     if(low?!layersOn.low:optional?!layersOn.periodic:!linked.value||!layersOn.base)continue
     legs.push({...l,color:low?grey:linked.value?tone(color,n/matching.value.size):color,dashed:low||optional})
    }
@@ -344,7 +344,7 @@ const pointMarkers=computed(()=>{
  })
  if(!preview.value)for(const s of data.value.inserted){
   const i=(view.value==='B'||(view.value==='AB'&&!graphs.value[0].visits.has(s.id)))?1:0
-  add(s,!graphs.value[i].visits.has(s.id)||s.kind==='按需'?grey:colorFor(i,s.trip),s.label,s.label+' · 30 天执行 '+s.executed+' 天 · 第 '+s.trip+' 趟',true)
+  add(s,s.kind==='按需'?grey:colorFor(i,s.trip),s.label,s.label+(!graphs.value[i].visits.has(s.id)?' · 本走法不收':'')+' · 30 天执行 '+s.executed+' 天 · 第 '+s.trip+' 趟',true)
  }
  return result
 })

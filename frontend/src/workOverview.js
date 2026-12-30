@@ -61,20 +61,47 @@ function looseStops(work){
  }).sort((a,b)=>b.active-a.active||b.count-a.count)
 }
 
+// daily 来自规划频次生成的日历，main 是优化器按历史到访率选的锚点。两者独立。
+export function displayKind(s){
+ if(s.kind==='按需')return '按需'
+ return (s.daily??s.main)?'主线':'周期'
+}
+
+// 选同一走法中最常出现的完整每日点顺序，保留实际分趟，避免拼接不同日期。
+function dailySequence(days,slots,fallback){
+ const orders=new Map()
+ for(const day of days){
+  const stops=day.stops.filter(x=>slots[x.index]&&displayKind(slots[x.index])==='主线')
+  if(!stops.length)continue
+  const key=JSON.stringify(stops.map(x=>[x.index,x.trip]))
+  if(!orders.has(key))orders.set(key,{stops,count:0})
+  orders.get(key).count++
+ }
+ const common=[...orders.values()].sort((a,b)=>b.count-a.count)[0]
+ if(common)return common.stops.map(x=>({...slots[x.index],trip:x.trip}))
+ const byId=new Map(slots.map(s=>[s.id,s]))
+ return fallback.map(id=>byId.get(id)).filter(s=>s&&displayKind(s)==='主线')
+}
+
 export function overview(work,stats,draft,plan){
  const {slots}=draft,byId=new Map(slots.map(s=>[s.id,s])),rows=new Map(stats.rows.map(r=>[r.key,r]))
  const trips=[...new Set(slots.map(s=>s.trip))].sort((a,b)=>a-b)
  const days=plan.optimized.days
- const variant=(key,ids,n)=>({key,...summarize(days.filter(d=>(d.variant||1)===n),slots.length),
-  trips:trips.map(trip=>({trip,stops:ids.map(id=>byId.get(id)).filter(s=>s?.trip===trip)}))})
+ const variant=(key,ids,n)=>{
+  const selected=days.filter(d=>(d.variant||1)===n)
+  const sequence=dailySequence(selected,slots,ids)
+  return {key,...summarize(selected,slots.length),
+   trips:trips.map(trip=>({trip,stops:sequence.filter(s=>s.trip===trip)}))}
+ }
  const a=variant('A',plan.main,1),b=plan.branch?variant('B',plan.alternate,2):null
  const ids=v=>v.trips.find(t=>t.trip===plan.branch.trip).stops.map(s=>s.id)
- const moved=b?movedStops(ids(a),ids(b)).map(x=>({...x,name:byId.get(x.id).name,trip:plan.branch.trip})):[]
+ const shared=v=>ids(v).filter(id=>ids(v===a?b:a).includes(id))
+ const moved=b?movedStops(shared(a),shared(b)).map(x=>({...x,name:byId.get(x.id).name,trip:plan.branch.trip})):[]
  const used=slots.map(()=>new Map())
  for(const d of days)for(const s of d.stops)if(s.index<slots.length)used[s.index].set(s.trip,(used[s.index].get(s.trip)||0)+1)
  const crossing=slots.flatMap((s,i)=>used[i].size<2?[]:[{id:s.id,name:s.name,
   trips:[...used[i]].sort((x,y)=>x[0]-y[0]).map(([trip,count])=>({trip,count}))}])
- const inserted=slots.filter(s=>!s.main).map(s=>({...s,label:s.kind==='按需'?'按需':shortFrequency(suggestion(rows.get(s.key))),
+ const inserted=slots.filter(s=>displayKind(s)!=='主线').map(s=>({...s,kind:displayKind(s),label:s.kind==='按需'?'按需':shortFrequency(suggestion(rows.get(s.key))),
   executed:s.days.filter(Boolean).length}))
  const included=new Set(slots.map(s=>s.key))
  const missing=stats.rows.filter(r=>['collect','unknown'].includes(r.type)&&!included.has(r.key)).map(r=>({
@@ -150,7 +177,7 @@ export function routeGraph(plan,draft,variant){
  }
  const legs=[...edges.values()].map(l=>{
   const ends=[l.from,l.to].filter(p=>p.id)
-  const optional=ends.some(p=>!p.main||visits.get(p.id)?.length<days.length)
+  const optional=ends.some(p=>displayKind(p)==='周期')
   const kind=ends.some(p=>p.kind==='按需')?'extra':optional?'periodic':
    l.dates.length<days.length?'skip':'main'
   return {...l,kind}
