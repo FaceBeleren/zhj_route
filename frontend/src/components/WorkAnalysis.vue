@@ -113,11 +113,20 @@
        <span role="status" v-if="batchNote">{{batchNote}}</span>
        <button v-if="!picked.length&&suggested.length" @click="confirmHistory">确认无冲突的历史建议（{{suggested.length}}）</button>
       </template>
-      <p v-if="planning">到访频次按位置统计。公司登记沿用岗位配置，拆分位置仅作父点参考。勾选收运点可批量采用登记、历史或自定义频次，试排会采用未确认的建议。</p><p>数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
+      <p v-if="planning">到访频次按位置统计。公司登记沿用岗位配置，拆分位置仅作父点参考。勾选收运点可批量采用登记、历史或自定义频次，试排会采用未确认的建议。</p><p>点表头升序、再点降序、第三次恢复。频次按日均次数排序。数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
      </div>
      <div class="scroll">
-      <table class="matrix"><thead><tr><th><label v-if="planning"><input type="checkbox" aria-label="全选筛选结果" :disabled="!matrixRows.length" :checked="!!picked.length&&picked.length===matrixRows.length" :indeterminate="picked.length>0&&picked.length<matrixRows.length" @change="frequencyKeys=$event.target.checked?matrixRows.map(r=>r.key):[]">全选　</label>收运点</th><th v-if="planning">公司登记</th><th>历史到访规律</th><th v-if="planning">登记与历史</th><th v-if="planning">规划频次（点击调整）</th><th>天 / 次</th><th>平均 / 中位 / 最长间隔（天）</th>
-       <th v-for="d in work.days" :key="d.day" :title="d.day+' '+d.status">{{d.day.slice(5)}}<br/>{{week(d.day)}}</th>
+      <table class="matrix"><thead><tr>
+       <th v-for="group in matrixHeaders" :key="group[0][0]" :aria-sort="group.some(([key])=>key===sortKey)?(sortDirection===1?'ascending':'descending'):undefined">
+        <label v-if="planning&&group[0][0]==='name'"><input type="checkbox" aria-label="全选筛选结果" :disabled="!matrixRows.length" :checked="!!picked.length&&picked.length===matrixRows.length" :indeterminate="picked.length>0&&picked.length<matrixRows.length" @change="frequencyKeys=$event.target.checked?matrixRows.map(r=>r.key):[]">全选　</label>
+        <template v-for="([key,title],i) in group" :key="key">
+         <span v-if="i"> / </span>
+         <button class="sortField" :class="{sorting:key===sortKey}" :title="title+' · 点击升序、降序、恢复默认'" @click="toggleSort(key)">{{title}}<span>{{sortIcon(key)}}</span></button>
+        </template>
+       </th>
+       <th v-for="d in work.days" :key="d.day" :aria-sort="sortKey===d.day?(sortDirection===1?'ascending':'descending'):undefined">
+        <button class="sortField" :class="{sorting:d.day===sortKey}" :disabled="!!d.status" :title="d.day+' '+(d.status||'按当天到访次数排序')" @click="toggleSort(d.day)">{{d.day.slice(5)}}<br/>{{week(d.day)}}<span>{{sortIcon(d.day)}}</span></button>
+       </th>
       </tr></thead>
       <tbody><tr v-for="r in matrixRows" :key="JSON.stringify([r.key,r.location])">
        <td><input v-if="planning" type="checkbox" :aria-label="'选择 '+r.name" v-model="frequencyKeys" :value="r.key"> <button class="link" @click="r.location?editPosition(r):edit(r)">{{r.location?r.parentName+' · '+r.location+' '+r.name:r.name}}</button></td>
@@ -239,6 +248,7 @@ import WorkFrequencyCell from './WorkFrequencyCell.vue'
 import WorkLibraryReview from './WorkLibraryReview.vue'
 import WorkGpsPlayer from './WorkGpsPlayer.vue'
 import {workspace,settingsOf} from '../workWorkspace.js'
+import {sortFrequencyRows} from '../workFrequencySort.js'
 import {historical,comparison,canConfirm} from '../workSchedule.js'
 import {computed,ref,watch,onMounted,nextTick,onBeforeUnmount} from 'vue'
 import {readPlan,listWork,saveWork,readWork,newId} from '../parkingLibrary.js'
@@ -367,8 +377,25 @@ const frequencySearch=ref(''),unconfirmed=ref(false),conflictsOnly=ref(false)
 const conflict=r=>['频次冲突','节奏待核','待定日期','登记有变化'].includes(comparison(r))
 const planning=computed(()=>!matrixDetail.value)
 const collections=computed(()=>stats.value.rows.filter(r=>r.type==='collect'))
-const matrixRows=computed(()=>matrixDetail.value?allPositions.value:collections.value.filter(r=>
+const filteredMatrix=computed(()=>matrixDetail.value?allPositions.value:collections.value.filter(r=>
  !planning.value||(r.name.includes(frequencySearch.value)&&(!unconfirmed.value||!r.schedule)&&(!conflictsOnly.value||conflict(r)))))
+const matrixHeaders=computed(()=>[
+ [['name','收运点']],
+ ...(planning.value?[[['configured','公司登记']]]:[]),
+ [['history','历史到访规律'],['errors','偏差']],
+ ...(planning.value?[[['comparison','登记与历史']],[['plan','规划频次'],['status','状态']]]:[]),
+ [['active','天'],['count','次']],
+ [['meanGap','平均'],['medianGap','中位'],['longest','最长间隔（天）']]
+])
+const sortKey=ref(''),sortDirection=ref(1)
+function toggleSort(key){
+ if(sortKey.value!==key){sortKey.value=key;sortDirection.value=1}
+ else if(sortDirection.value===1)sortDirection.value=-1
+ else sortKey.value=''
+}
+function sortIcon(key){return sortKey.value!==key?'↕':sortDirection.value===1?'↑':'↓'}
+watch([work,matrixDetail],()=>{sortKey.value=''})
+const matrixRows=computed(()=>sortFrequencyRows(filteredMatrix.value,sortKey.value,sortDirection.value))
 const frequencyBatch=ref(),frequencyKeys=ref([]),batchNote=ref('')
 const picked=computed(()=>matrixRows.value.filter(r=>frequencyKeys.value.includes(r.key)))
 watch([work,tab,matrixDetail,frequencySearch,unconfirmed,conflictsOnly],()=>{
@@ -574,7 +601,10 @@ onMounted(async()=>{
 .work .value{font-weight:bold;color:#006d65}
 .work .matrix td,.work .matrix th{text-align:center;padding:4px}
 .work .matrix td:first-child{text-align:left}
-.matrix button:not(.link){width:43px;height:30px;padding:0;border:none;background:#f8fafc}
+.matrix th .sortField{font:inherit;color:inherit;border:0;background:transparent;padding:2px 0}
+.matrix th .sortField span{font-size:11px;color:#8195ac}
+.matrix th .sorting,.matrix th .sorting span,.matrix th .sortField:hover{color:#075dc9;background:#dfecff}
+.matrix td button:not(.link){width:43px;height:30px;padding:0;border:none;background:#f8fafc}
 .matrix button.different{box-shadow:inset 0 0 0 2px #ed8c26}
 .matrix button.one{background:#dbeafe;color:#1556a1}.matrix button.many{background:#2264c9;color:white}.matrix button.na{background:#e3e7ec;color:#64748b}
 .split{display:grid;grid-template-columns:1.6fr minmax(340px,1fr);gap:15px}
