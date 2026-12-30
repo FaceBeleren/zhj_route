@@ -93,3 +93,24 @@ export function batchSchedules(rows,source,target){
    schedule:schedule?{...schedule,weekdays:[...(schedule.weekdays||[])]}:null}
  })
 }
+
+// 和频次表共用有效日口径。只折算未确认的收运点，按末次有效到访延续间隔。
+export function ratioSchedules(rows,days,minimum){
+ if(!Number.isSafeInteger(minimum)||minimum<1)return []
+ const valid=days.filter(d=>!d.status).map(d=>d.day).sort()
+ if(!valid.length)return []
+ const changes=[]
+ for(const row of rows){
+  if(row.type!=='collect'||row.schedule)continue
+  let total=0,anchor
+  for(const day of valid){
+   const n=row.counts[day]
+   if(n>0){total+=n;anchor=day}
+  }
+  if(total<minimum)continue
+  const period=Math.max(1,Math.round(valid.length/total))
+  const count=Math.max(1,Math.round(total/valid.length))
+  changes.push({key:row.key,schedule:{mode:'interval',period,count,anchor,weekdays:[]}})
+ }
+ return changes
+}

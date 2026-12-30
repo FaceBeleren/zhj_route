@@ -1,7 +1,7 @@
 import {previewTasks} from '../src/workRouteDraft.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {historical,registered,makeCalendar,validSchedule,suggestion} from '../src/workSchedule.js'
+import {ratioSchedules,historical,registered,makeCalendar,validSchedule,suggestion} from '../src/workSchedule.js'
 import {inferCalendar} from '../src/routePatterns.js'
 const days=Array.from({length:30},(_,i)=>'2026-11-'+String(i+1).padStart(2,'0'))
 function row(name,match){
@@ -67,4 +67,23 @@ test('批量用历史、每周固定和恢复建议不改变原始记录',()=>{
  assert.equal(batchSchedules(rows,'history',target).filter(x=>!x.reason).length,1)
  assert.equal(batchSchedules([{...rows[0],schedule:target}],'reset',target)[0].schedule,null)
  assert.equal(rows[0].schedule,undefined)
+})
+
+test('按有效日折算，门槛含等号，不覆盖已确认或无访问点',()=>{
+ const active=n=>({key:n,type:'collect',counts:Object.fromEntries(days.slice(0,n).map(day=>[day,1]))})
+ const rows=[active(0),active(2),active(3),active(9),active(12),active(24),
+  {...active(8),schedule:{period:4}},{...active(5),type:'base'}]
+ const input=days.map(day=>({day}))
+ const result=ratioSchedules(rows,input,3)
+ assert.deepEqual(result.map(x=>[x.key,x.schedule.period,x.schedule.anchor]),[[3,10,days[2]],[9,3,days[8]],[12,3,days[11]],[24,1,days[23]]])
+ assert.ok(result.every(x=>validSchedule(x.schedule)))
+ assert.equal(rows[2].schedule,undefined)
+ for(const n of [0,1.2,'',-1])assert.deepEqual(ratioSchedules(rows,input,n),[])
+})
+test('跳过排除日，按次数处理一天多收，基准日取最后有效到访',()=>{
+ const input=days.slice(0,3).reverse().map(day=>({day,status:day===days[2]?'排除':''}))
+ const row={type:'collect',key:'x',counts:{[days[0]]:2,[days[1]]:2,[days[2]]:10}}
+ const [x]=ratioSchedules([row],input,4)
+ assert.deepEqual(x.schedule,{mode:'interval',period:1,count:2,anchor:days[1],weekdays:[]})
+ assert.deepEqual(ratioSchedules([row],input,5),[])
 })

@@ -115,6 +115,13 @@
       </template>
       <p v-if="planning">到访频次按位置统计。公司登记沿用岗位配置，拆分位置仅作父点参考。勾选收运点可批量采用登记、历史或自定义频次，试排会采用未确认的建议。</p><p>点表头升序、再点降序、第三次恢复。频次按日均次数排序。数字为到访次数，橙框为偏离推断规律的日期，灰色为未纳入统计的日期。点击日期格查看当天顺序。重复到访是否计量由点位设置决定。</p>
      </div>
+     <div v-if="planning" class="bar toolbar">
+      <label>至少到访 <input type="number" min="1" step="1" v-model.number="ratioMin" aria-label="折算最低到访次数"> 次</label>
+      <button class="primary" :disabled="!ratioList.length" @click="applyRatio">一键折算规划频次（{{ratioList.length}}）</button>
+      <span class="sub">{{picked.length?'仅勾选项':'当前筛选范围'}} · 跳过已确认点 · {{work.days.filter(d=>!d.status).length}} 个有效日 ÷ 到访次数，四舍五入取整。超过每天一次时按日均次数取整，基准日取最后到访日。</span>
+      <span v-if="!Number.isSafeInteger(ratioMin)||ratioMin<1" class="warn">请输入正整数</span>
+      <button v-if="ratioUndo.length" @click="undoRatio">撤销上次折算</button>
+     </div>
      <div class="scroll">
       <table class="matrix"><thead><tr>
        <th v-for="group in matrixHeaders" :key="group[0][0]" :aria-sort="group.some(([key])=>key===sortKey)?(sortDirection===1?'ascending':'descending'):undefined">
@@ -249,7 +256,7 @@ import WorkLibraryReview from './WorkLibraryReview.vue'
 import WorkGpsPlayer from './WorkGpsPlayer.vue'
 import {workspace,settingsOf} from '../workWorkspace.js'
 import {sortFrequencyRows} from '../workFrequencySort.js'
-import {historical,comparison,canConfirm} from '../workSchedule.js'
+import {historical,comparison,canConfirm,ratioSchedules} from '../workSchedule.js'
 import {computed,ref,watch,onMounted,nextTick,onBeforeUnmount} from 'vue'
 import {readPlan,listWork,saveWork,readWork,newId} from '../parkingLibrary.js'
 import {prepareWork,analyzeWork,types} from '../workAnalysis.js'
@@ -402,6 +409,34 @@ watch([work,tab,matrixDetail,frequencySearch,unconfirmed,conflictsOnly],()=>{
  frequencyKeys.value=[]
  batchNote.value=''
 })
+const ratioMin=ref(3),ratioUndo=ref([])
+const ratioList=computed(()=>ratioSchedules(picked.value.length?picked.value:matrixRows.value,work.value.days,ratioMin.value))
+watch(work,()=>{ratioUndo.value=[]})
+function applyRatio(){
+ const list=ratioList.value
+ const points=new Map(work.value.points.map(p=>[p.key,p]))
+ const undo=[]
+ for(const {key,schedule} of list){
+  const point=points.get(key)
+  if(!point||point.schedule)continue
+  const previous=point.schedule
+  point.schedule=schedule
+  undo.push({point,previous,applied:point.schedule})
+ }
+ ratioUndo.value=undo
+ frequencyKeys.value=[]
+ batchNote.value='已折算并确认 '+undo.length+' 个位置，仅本方案生效'
+}
+function undoRatio(){
+ let count=0
+ for(const {point,previous,applied} of ratioUndo.value){
+  if(point.schedule!==applied)continue
+  point.schedule=previous
+  count++
+ }
+ batchNote.value='已撤销 '+count+' 个位置的折算，保留后续手动修改'
+ ratioUndo.value=[]
+}
 function invertFrequency(){
  frequencyKeys.value=matrixRows.value.filter(r=>!frequencyKeys.value.includes(r.key)).map(r=>r.key)
 }
